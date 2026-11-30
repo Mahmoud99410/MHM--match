@@ -1,3 +1,13 @@
+@font-face { font-family: "Cairo"; font-weight: 400; font-display: swap; src: url(fonts/cairo-arabic-400-normal.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "Cairo"; font-weight: 400; font-display: swap; src: url(fonts/cairo-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "Cairo"; font-weight: 600; font-display: swap; src: url(fonts/cairo-arabic-600-normal.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "Cairo"; font-weight: 600; font-display: swap; src: url(fonts/cairo-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "Cairo"; font-weight: 700; font-display: swap; src: url(fonts/cairo-arabic-700-normal.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "Cairo"; font-weight: 700; font-display: swap; src: url(fonts/cairo-latin-700-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "Cairo"; font-weight: 800; font-display: swap; src: url(fonts/cairo-arabic-800-normal.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "Cairo"; font-weight: 800; font-display: swap; src: url(fonts/cairo-latin-800-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "Cairo"; font-weight: 900; font-display: swap; src: url(fonts/cairo-arabic-900-normal.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "Cairo"; font-weight: 900; font-display: swap; src: url(fonts/cairo-latin-900-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
 :root {
   --bg: #07140f; --bg2: #0c1f17; --card: #10271d; --card2: #153325; --line: #1f4434;
   --txt: #eafff3; --muted: #8fb8a3; --accent: #22c55e; --accent2: #facc15; --live: #ef4444;
@@ -12,7 +22,8 @@ body.light {
 html, body { margin: 0; height: 100%; }
 body {
   font-family: var(--font); background: var(--bg); color: var(--txt);
-  background-image: repeating-linear-gradient(90deg, rgba(34,197,94,.035) 0 60px, transparent 60px 120px);
+  background-image: radial-gradient(1200px 500px at 100% -10%, rgba(34,197,94,.16), transparent 60%), radial-gradient(800px 400px at -10% 30%, rgba(250,204,21,.07), transparent 60%), repeating-linear-gradient(90deg, rgba(34,197,94,.03) 0 60px, transparent 60px 120px);
+  background-attachment: fixed;
   padding-bottom: calc(72px + env(safe-area-inset-bottom));
 }
 button { font-family: inherit; cursor: pointer; }
@@ -94,7 +105,7 @@ main { padding: 12px 14px 20px; }
 /* ---------- match cards */
 .day-h { margin: 16px 2px 8px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .day-h::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.mcard { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 12px; margin-bottom: 10px;
+.mcard { position: relative; background: linear-gradient(160deg, var(--card2), var(--card)); backdrop-filter: blur(6px); border: 1px solid var(--line); border-radius: 18px; padding: 12px; margin-bottom: 10px;
   box-shadow: var(--shadow); animation: fadeUp .45s both; overflow: hidden; }
 .mcard::before { content: ""; position: absolute; inset-inline-start: 0; top: 0; bottom: 0; width: 4px; background: linear-gradient(var(--accent), var(--accent2)); }
 .mcard.muted { opacity: .55; }
@@ -183,3 +194,44 @@ main { padding: 12px 14px 20px; }
 /* goal-confetti when a favourite is added */
 .confetti { position: fixed; top: 40%; left: 50%; width: 8px; height: 14px; z-index: 70; border-radius: 2px; pointer-events: none; animation: confetti 1s ease-out forwards; }
 @keyframes confetti { to { transform: translate(var(--x), var(--y)) rotate(540deg); opacity: 0; } }
+
+/* ---------- v1.1 additions */
+.greet { display: flex; flex-direction: column; margin: 2px 2px 10px; }
+.greet b { font-size: 20px; font-weight: 800; }
+.greet span { color: var(--muted); font-size: 13px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+.stat { background: linear-gradient(160deg, var(--card2), var(--card)); border: 1px solid var(--line); border-radius: 16px; padding: 10px 6px; text-align: center; animation: fadeUp .4s both; }
+.stat:nth-child(2) { animation-delay: .06s; } .stat:nth-child(3) { animation-delay: .12s; }
+.stat b { display: block; font-size: 22px; font-weight: 900; background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.stat small { color: var(--muted); font-size: 11px; }
+.prog { height: 4px; border-radius: 4px; background: var(--line); margin-top: 10px; overflow: hidden; }
+.prog i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--accent2), var(--accent)); animation: grow 1s ease-out; }
+@keyframes grow { from { width: 0 !important; } }
+.mcard:active { transform: scale(.985); }
+.mcard { transition: transform .15s; }
+.skel { min-height: 130px; }
+.sk { background: linear-gradient(90deg, var(--line) 0%, var(--card2) 50%, var(--line) 100%); background-size: 200% 100%; animation: shimmer 1.2s infinite; border-radius: 8px; }
+.sk-line { height: 12px; width: 50%; margin-bottom: 14px; } .sk-line.short { width: 60%; margin: auto; }
+.sk-circle { width: 44px; height: 44px; border-radius: 50%; margin: auto; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.ptr { height: 0; opacity: 0; overflow: hidden; display: grid; place-items: center; transition: height .2s; }
+.ptr img { width: 30px; }
+.extra { margin-top: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 6px 12px 10px; }
+.sec { margin: 10px 0 6px; font-size: 14px; }
+.form-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; font-size: 14px; }
+.fm { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; margin-inline-start: 4px; font-style: normal; font-size: 12px; font-weight: 800; color: #fff; background: #6b7280; }
+.fm.W { background: #16a34a; } .fm.L { background: #dc2626; } .fm.D { background: #a16207; }
+.h2h { border-top: 1px dashed var(--line); padding: 6px 0; } .h2h small { display: block; color: var(--muted); font-size: 11px; } .h2h b { font-size: 14px; }
+.onboard { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 30px;
+  background: radial-gradient(circle at 50% 30%, #145c3f, #07140f 75%); text-align: center; color: #fff; animation: fade .4s; }
+.ob-slides { width: 100%; max-width: 380px; min-height: 280px; position: relative; }
+.ob-slide { display: none; animation: fadeUp .45s; }
+.ob-slide.on { display: block; }
+.ob-art { font-size: 84px; margin-bottom: 12px; animation: float 2.4s ease-in-out infinite; filter: drop-shadow(0 10px 20px rgba(0,0,0,.4)); }
+.ob-slide h2 { font-size: 24px; margin: 8px 0; } .ob-slide p { color: #b9dcc9; line-height: 1.8; }
+.ob-dots { display: flex; gap: 8px; margin: 18px 0; }
+.ob-dots i { width: 8px; height: 8px; border-radius: 4px; background: #ffffff44; transition: .3s; } .ob-dots i.on { width: 26px; background: var(--accent); }
+.onboard .btn { min-width: 200px; }
+.radio input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+input[type=time] { color-scheme: dark; }
+body.light input[type=time] { color-scheme: light; }

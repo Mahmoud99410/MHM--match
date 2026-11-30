@@ -48,6 +48,16 @@ t('reminder plan', () => {
   assert.deepStrictEqual(plan.map(p => p.off), [1440, 60, 0, -5, -10]);
   assert.strictEqual(new Set(plan.map(p => C.notifId(m.id, p.off))).size, plan.length);
 });
+t('quiet hours + finished', () => {
+  const at = new Date(2027, 0, 2, 3, 0).getTime();
+  assert.ok(C.inQuiet(at, { on: true, from: '01:00', to: '07:00' }));
+  assert.ok(C.inQuiet(at, { on: true, from: '23:00', to: '07:00' }));
+  assert.ok(!C.inQuiet(at, { on: false, from: '01:00', to: '07:00' }));
+  const now = new Date('2027-01-02T18:00Z').getTime();
+  assert.ok(C.isFinished(m, now));                         // 3h after kick-off, no status
+  assert.ok(!C.isFinished({ ...m, status: { state: 'in' } }, now));
+  assert.ok(C.isFinished({ ...m, status: { state: 'post', completed: true } }, new Date('2027-01-02T15:30Z').getTime()));
+});
 t('countdown text', () => {
   assert.strictEqual(C.countdownAr((3 * 1440 + 4 * 60) * 60000), 'باقي 3 أيام و 4 ساعات');
   assert.strictEqual(C.countdownAr(90 * 60000), 'باقي ساعة و 30 د');

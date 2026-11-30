@@ -79,7 +79,24 @@
       for (let i = 1; i <= n; i++) out.push({ at: t0 + i * every * 60000, off: -i * every, kind: 'repeat' });
     }
     const nowMs = now == null ? Date.now() : now;
-    return out.filter(r => r.at > nowMs + 5000);
+    return out.filter(r => r.at > nowMs + 5000).filter(r => r.kind !== 'before' || !inQuiet(r.at, settings.quiet));
+  }
+
+  // quiet hours: {on, from:'01:00', to:'07:00'} in device local time — "before" reminders inside are skipped
+  function inQuiet(ms, q) {
+    if (!q || !q.on) return false;
+    const d = new Date(ms), cur = d.getHours() * 60 + d.getMinutes();
+    const p = s => { const [h, m] = String(s || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+    const a = p(q.from), b = p(q.to);
+    return a <= b ? (cur >= a && cur < b) : (cur >= a || cur < b);
+  }
+
+  // has the match ended? (by status, or — offline — 2.5 hours after kick-off)
+  function isFinished(m, now) {
+    const nowMs = now == null ? Date.now() : now;
+    if (m.status && (m.status.completed || m.status.state === 'post')) return true;
+    if (m.status && m.status.state === 'in') return false;
+    return new Date(m.date).getTime() + 150 * 60000 < nowMs;
   }
 
   // stable 31-bit positive id for a (match, offset) pair
@@ -209,7 +226,7 @@
   }
 
   const api = {
-    parseEspnEvent, isWanted, mergeMatches, reminderPlan, notifId, offsetLabel, durationAr, countdownAr, daysLeft,
+    parseEspnEvent, isWanted, inQuiet, isFinished, mergeMatches, reminderPlan, notifId, offsetLabel, durationAr, countdownAr, daysLeft,
     partsInTz, textSegments, parseFilgoalList, parseFilgoalMatch, parseYallakoraList, findSourceMatch, CHANNEL_RE, looksLikeName,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MHMCore = api;

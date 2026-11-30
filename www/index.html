@@ -35,6 +35,8 @@
   <main>
     <!-- HOME -->
     <section class="view active" id="view-home">
+      <div id="ptr" class="ptr"><img src="img/ball.svg" alt=""></div>
+      <div id="stats"></div>
       <div id="hero"></div>
       <div class="chips" id="leagueChips"></div>
       <div id="matchList"></div>
@@ -58,6 +60,7 @@
         <input id="q" type="search" placeholder="ابحث: ريال مدريد، الأردن، Barcelona…" autocomplete="off">
         <button id="btnSearch">بحث</button>
       </div>
+      <div class="chips wrap" id="popular"></div>
       <div id="searchResults"></div>
       <div class="seg" id="addSeg">
         <button data-k="club" class="on">دوريات الأندية</button>
@@ -99,6 +102,13 @@
       </div>
 
       <div class="card">
+        <h3>🌙 ساعات الهدوء</h3>
+        <label class="radio"><input type="checkbox" id="quietOn"> لا ترسل تذكيرات «قبل المباراة» خلال هذه الساعات</label>
+        <label class="row">من <input type="time" id="quietFrom"> إلى <input type="time" id="quietTo"></label>
+        <p class="hint">تنبيه «بدء المباراة» يصل دائماً حتى في ساعات الهدوء.</p>
+      </div>
+
+      <div class="card">
         <h3>📺 قنواتي حسب البطولة</h3>
         <p class="hint">اكتب القناة التي تشاهد عليها كل بطولة (مثلاً قناة على نايل سات أو قمر عاموس) لتظهر مع كل مباراة وفي التنبيه.</p>
         <div id="leagueChannels"></div>
@@ -136,7 +146,7 @@
       <div class="card about">
         <h3>ℹ️ مصادر البيانات</h3>
         <p class="hint">المواعيد والنتائج: ESPN. القناة الناقلة والمعلق: في الجول (FilGoal) ويلاكورة، وتظهر عادة قبل المباراة بيوم أو يومين. يتم التحديث تلقائياً عند فتح التطبيق.</p>
-        <p class="hint" id="appVersion">MHM Match v1.0</p>
+        <p class="hint" id="appVersion">MHM Match v1.1</p>
       </div>
     </section>
   </main>
@@ -147,6 +157,17 @@
     <button data-v="add"><span>➕</span>إضافة</button>
     <button data-v="settings"><span>⚙️</span>الإعدادات</button>
   </nav>
+
+  <!-- first-run onboarding -->
+  <div id="onboard" class="onboard hidden">
+    <div class="ob-slides" id="obSlides">
+      <div class="ob-slide on"><div class="ob-art">⭐</div><h2>اختر فرقك المفضلة</h2><p>أندية ومنتخبات من كل الدوريات والبطولات — بالبحث أو بتصفح الدوري.</p></div>
+      <div class="ob-slide"><div class="ob-art">⚔️</div><h2>عندما يتواجهان… نذكّرك</h2><p>عندما يلعب فريقان من مفضلتك ضد بعضهما، في أي بطولة، يصلك التذكير تلقائياً.</p></div>
+      <div class="ob-slide"><div class="ob-art">📺</div><h2>القناة والمعلق</h2><p>تعرف القناة الناقلة واسم المعلق وكم بقي على المباراة، ويُحذف التذكير بعد نهايتها.</p></div>
+    </div>
+    <div class="ob-dots" id="obDots"><i class="on"></i><i></i><i></i></div>
+    <button class="btn" id="obNext">التالي</button>
+  </div>
 
   <!-- bottom sheet -->
   <div id="sheetBg" class="sheet-bg hidden"></div>
