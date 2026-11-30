@@ -40,10 +40,70 @@
         stage: (ev.seasonType && ev.seasonType.name) || '',
         home: t(home), away: t(away),
         venue: (comp.venue && comp.venue.fullName) ? comp.venue.fullName + (comp.venue.address && comp.venue.address.city ? ' — ' + comp.venue.address.city : '') : '',
-        status: { state: type.state || 'pre', completed: !!type.completed, detail: type.shortDetail || type.detail || '', clock: st.displayClock || '' },
+        status: { state: type.state || 'pre', completed: !!type.completed, name: type.name || '', detail: type.shortDetail || type.detail || '', clock: st.displayClock || '', period: st.period || 0 },
         broadcasts: bc,
       };
     } catch (e) { return null; }
+  }
+
+  // ---------- live status in Arabic
+  function statusAr(st) {
+    const n = (st && st.name) || '', s = (st && st.state) || 'pre';
+    if (/HALFTIME/.test(n)) return 'استراحة بين الشوطين';
+    if (/FIRST_HALF/.test(n)) return 'الشوط الأول';
+    if (/SECOND_HALF/.test(n)) return 'الشوط الثاني';
+    if (/END_OF_REGULATION|END_OF_EXTRATIME/.test(n)) return 'انتظار الأشواط الإضافية';
+    if (/OVERTIME|EXTRA_TIME/.test(n)) return 'الأشواط الإضافية';
+    if (/SHOOTOUT|PENALT/.test(n)) return 'ركلات الترجيح';
+    if (/POSTPONED/.test(n)) return 'مؤجلة';
+    if (/CANCEL|ABANDON/.test(n)) return 'ملغاة';
+    if (/DELAY/.test(n)) return 'متأخرة';
+    if (/FULL_TIME|FINAL/.test(n) || s === 'post') return 'انتهت';
+    if (s === 'in') return st.period === 2 ? 'الشوط الثاني' : 'مباشر';
+    return 'لم تبدأ';
+  }
+
+  // ---------- ESPN match summary -> live details
+  const STAT_AR = { possessionPct: 'الاستحواذ %', totalShots: 'التسديدات', shotsOnTarget: 'على المرمى', wonCorners: 'الركنيات', foulsCommitted: 'الأخطاء', offsides: 'التسلل', yellowCards: 'بطاقات صفراء', redCards: 'بطاقات حمراء', saves: 'تصديات' };
+  function parseSummary(d) {
+    const out = { status: null, home: null, away: null, events: [], stats: [], lineups: [], form: [], h2h: [] };
+    if (!d) return out;
+    try {
+      const comp = ((d.header || {}).competitions || [])[0] || {};
+      const cs = comp.competitors || [];
+      const h = cs.find(c => c.homeAway === 'home'), a = cs.find(c => c.homeAway === 'away');
+      if (h) out.home = { id: String(h.id || (h.team && h.team.id)), score: h.score };
+      if (a) out.away = { id: String(a.id || (a.team && a.team.id)), score: a.score };
+      const st = comp.status || {};
+      if (st.type) out.status = { state: st.type.state, completed: !!st.type.completed, name: st.type.name || '', detail: st.type.shortDetail || '', clock: st.displayClock || '', period: st.period || 0 };
+    } catch (e) { }
+    for (const k of (d.keyEvents || [])) {
+      const t = ((k.type && (k.type.type || k.type.text)) || '').toLowerCase();
+      let kind = '';
+      if (k.scoringPlay || /goal/.test(t)) kind = 'goal';
+      else if (/red/.test(t)) kind = 'red';
+      else if (/yellow/.test(t)) kind = 'yellow';
+      else if (/substitution/.test(t)) kind = 'sub';
+      else continue;
+      const who = (k.participants || []).map(p => p.athlete && p.athlete.displayName).filter(Boolean);
+      out.events.push({ kind, clock: (k.clock && k.clock.displayValue) || '', teamId: String((k.team && k.team.id) || ''), who: who[0] || k.shortText || '', extra: who[1] || '', own: /own/.test(t), pen: /penalty/.test(t) });
+    }
+    const bt = ((d.boxscore || {}).teams || []);
+    if (bt.length === 2) {
+      const val = (team, name) => { const x = (team.statistics || []).find(s => s.name === name); return x ? x.displayValue : null; };
+      for (const name of Object.keys(STAT_AR)) {
+        const a = val(bt[0], name), b = val(bt[1], name);
+        if (a != null && b != null) out.stats.push({ label: STAT_AR[name], byTeam: { [String(bt[0].team.id)]: a, [String(bt[1].team.id)]: b } });
+      }
+    }
+    for (const r of (d.rosters || [])) {
+      const starters = (r.roster || []).filter(p => p.starter).map(p => ({ n: p.jersey || '', name: (p.athlete && p.athlete.displayName) || '', pos: (p.position && p.position.abbreviation) || '' }));
+      if (starters.length) out.lineups.push({ teamId: String((r.team && r.team.id) || ''), formation: r.formation || '', starters });
+    }
+    out.form = ((d.boxscore && d.boxscore.form) || []).map(f => ({ id: String(f.team && f.team.id), res: (f.events || []).slice(0, 5).map(e => String(e.gameResult || '').toUpperCase()) }));
+    out.h2h = (((d.headToHeadGames || [])[0] || {}).events || []).slice(0, 5).filter(e => e.homeTeamScore != null && e.awayTeamScore != null)
+      .map(e => ({ date: e.gameDate, league: e.leagueName || '', homeId: String(e.homeTeamId), hs: e.homeTeamScore, as: e.awayTeamScore }));
+    return out;
   }
 
   // ---------- which matches the user wants
@@ -226,7 +286,7 @@
   }
 
   const api = {
-    parseEspnEvent, isWanted, inQuiet, isFinished, mergeMatches, reminderPlan, notifId, offsetLabel, durationAr, countdownAr, daysLeft,
+    parseEspnEvent, isWanted, inQuiet, isFinished, statusAr, parseSummary, mergeMatches, reminderPlan, notifId, offsetLabel, durationAr, countdownAr, daysLeft,
     partsInTz, textSegments, parseFilgoalList, parseFilgoalMatch, parseYallakoraList, findSourceMatch, CHANNEL_RE, looksLikeName,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MHMCore = api;

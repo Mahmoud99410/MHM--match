@@ -58,6 +58,21 @@ t('quiet hours + finished', () => {
   assert.ok(!C.isFinished({ ...m, status: { state: 'in' } }, now));
   assert.ok(C.isFinished({ ...m, status: { state: 'post', completed: true } }, new Date('2027-01-02T15:30Z').getTime()));
 });
+t('live status + summary parsing', () => {
+  assert.strictEqual(C.statusAr({ name: 'STATUS_HALFTIME', state: 'in' }), 'استراحة بين الشوطين');
+  assert.strictEqual(C.statusAr({ name: 'STATUS_FIRST_HALF', state: 'in' }), 'الشوط الأول');
+  assert.strictEqual(C.statusAr({ name: 'STATUS_FULL_TIME', state: 'post' }), 'انتهت');
+  const s = C.parseSummary({
+    header: { competitions: [{ competitors: [{ homeAway: 'home', id: '86', score: '2' }, { homeAway: 'away', id: '83', score: '1' }], status: { displayClock: "67'", period: 2, type: { state: 'in', name: 'STATUS_SECOND_HALF' } } }] },
+    keyEvents: [{ type: { type: 'goal' }, scoringPlay: true, clock: { displayValue: "12'" }, team: { id: '86' }, participants: [{ athlete: { displayName: 'Mbappé' } }] },
+      { type: { type: 'yellow-card' }, clock: { displayValue: "30'" }, team: { id: '83' }, participants: [{ athlete: { displayName: 'Pedri' } }] }],
+    boxscore: { teams: [{ team: { id: '86' }, statistics: [{ name: 'possessionPct', displayValue: '55' }] }, { team: { id: '83' }, statistics: [{ name: 'possessionPct', displayValue: '45' }] }] },
+  });
+  assert.strictEqual(s.status.clock, "67'");
+  assert.strictEqual(s.home.score, '2');
+  assert.deepStrictEqual(s.events.map(e => e.kind), ['goal', 'yellow']);
+  assert.strictEqual(s.stats[0].byTeam['83'], '45');
+});
 t('countdown text', () => {
   assert.strictEqual(C.countdownAr((3 * 1440 + 4 * 60) * 60000), 'باقي 3 أيام و 4 ساعات');
   assert.strictEqual(C.countdownAr(90 * 60000), 'باقي ساعة و 30 د');

@@ -1,7 +1,7 @@
 // MHM Match — main app
 (function () {
   'use strict';
-  const C = window.MHMCore, N = window.MHMNames, L = window.MHMLeagues;
+  const C = window.MHMCore, N = window.MHMNames, L = window.MHMLeagues, CH = window.MHMChannels;
   const Cap = window.Capacitor;
   const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plugin = name => { try { return (Cap && ((Cap.Plugins && Cap.Plugins[name]) || (Cap.registerPlugin ? Cap.registerPlugin(name) : null))) || null; } catch (e) { return null; } };
@@ -27,11 +27,12 @@
     tv: store.get('tv', {}),
     muted: store.get('muted', {}),
     lastRefresh: store.get('lastRefresh', 0),
+    teamNext: store.get('teamNext', {}),
     leagueFilter: 'all',
     favSeg: 'club', addSeg: 'club',
     refreshing: false,
   };
-  const save = () => { store.set('favs', S.favs); store.set('settings', S.settings); store.set('matches', S.matches); store.set('tv', S.tv); store.set('muted', S.muted); store.set('lastRefresh', S.lastRefresh); };
+  const save = () => { store.set('favs', S.favs); store.set('settings', S.settings); store.set('matches', S.matches); store.set('tv', S.tv); store.set('muted', S.muted); store.set('lastRefresh', S.lastRefresh); store.set('teamNext', S.teamNext); };
   const favIds = () => new Set(S.favs.map(f => f.id));
   const favById = id => S.favs.find(f => f.id === id);
 
@@ -123,10 +124,16 @@
       const all = C.mergeMatches(per.filter(Boolean).concat([scan]));
       const now = Date.now(), until = now + S.settings.horizon * 86400000;
       const wanted = all.filter(m => C.isWanted(m, ids, S.settings.mode))
-        .filter(m => new Date(m.date).getTime() < until && !C.isFinished(m, now));
+        .filter(m => { const t = new Date(m.date).getTime(); return t < until && (!C.isFinished(m, now) || (m.status.state === 'post' && t > now - KEEP_RESULT_MS)); });
       const gone = S.matches.filter(o => !wanted.some(w => w.id === o.id));
       S.matches = wanted;
-      await clearReminders(gone);
+      await clearReminders(gone.concat(wanted.filter(m => C.isFinished(m, now))));
+      // each favourite's own next match (for the favourites strip)
+      S.teamNext = {};
+      S.favs.forEach((f, k) => {
+        const n = C.mergeMatches([per[k] || []]).find(m => m.status.state !== 'post' && new Date(m.date).getTime() > now - 2 * 3600000);
+        if (n) S.teamNext[f.id] = n;
+      });
       S.lastRefresh = Date.now();
       save(); render();
       await enrichTv(wanted);
@@ -221,14 +228,13 @@
   function teamAr(t) { const f = favById(t.id); return (f && f.ar) || N.arabicName(t.name) || t.name; }
   function leagueName(m) { return L.leagueAr(m.league.slug, m.league.name); }
   function tvLine(m) {
-    const tv = S.tv[m.id] || {};
-    const mine = S.settings.leagueChannels[m.league.slug];
-    const parts = [];
-    if (tv.channel) parts.push('📺 ' + tv.channel);
-    if (tv.commentator) parts.push('🎙️ ' + tv.commentator);
-    if (mine) parts.push('📡 ' + mine);
+    const c = chan(m), parts = [];
+    if (c.ar) parts.push('📺 ' + c.ar);
+    if (c.comm) parts.push('🎙️ ' + c.comm);
+    if (c.amos) parts.push('🛰️ عاموس: ' + c.amos);
     return parts.join('  •  ');
   }
+
   // ---- delete reminders of finished matches (pending + already shown in the notification shade)
   function allIdsFor(m) {
     const offs = new Set((S.settings.offsets || []).concat(OFFSETS.map(o => o[0])));
@@ -237,7 +243,7 @@
   }
   async function clearReminders(ms) {
     if (!ms || !ms.length) return;
-    for (const m of ms) { delete S.tv[m.id]; delete S.muted[m.id]; }
+    for (const m of ms) delete S.muted[m.id];
     if (!isNative || !LN) return;
     const ids = new Set(ms.flatMap(allIdsFor));
     try {
@@ -251,11 +257,15 @@
       if (d.length) await LN.removeDeliveredNotifications({ notifications: d });
     } catch (e) { }
   }
+  const cleared = new Set();
   async function purgeFinished() {
-    const done = S.matches.filter(m => C.isFinished(m));
-    if (!done.length) return;
-    S.matches = S.matches.filter(m => !done.includes(m));
-    await clearReminders(done);
+    const now = Date.now();
+    const done = S.matches.filter(m => C.isFinished(m, now));
+    const fresh = done.filter(m => !cleared.has(m.id));
+    if (fresh.length) { fresh.forEach(m => cleared.add(m.id)); await clearReminders(fresh); }
+    const remove = done.filter(m => new Date(m.date).getTime() + KEEP_RESULT_MS < now || m.status.state !== 'post');
+    if (!remove.length) return;
+    S.matches = S.matches.filter(m => !remove.includes(m));
     save(); renderHome();
   }
   function activeReminderCount() {
@@ -276,7 +286,7 @@
         const tl = tvLine(m);
         const time = fmtTime(m.date);
         for (const r of C.reminderPlan(m, S.settings)) {
-          const when = r.kind === 'before' ? `تبدأ ${C.offsetLabel(r.off)} (الساعة ${time})` : r.kind === 'start' ? 'انطلقت المباراة الآن! ⚽' : `المباراة جارية — ${C.offsetLabel(r.off)}`;
+          const when = r.kind === 'before' ? `تبدأ ${C.offsetLabel(r.off)} — الساعة ${time} بتوقيت الأردن` : r.kind === 'start' ? 'انطلقت المباراة الآن! ⚽' : `المباراة جارية — ${C.offsetLabel(r.off)}`;
           list.push({
             id: C.notifId(m.id, r.off), channelId: 'matches', smallIcon: 'ic_stat_notify', iconColor: '#22c55e',
             title: (r.kind === 'before' ? '⏰ ' : '⚽ ') + title0,
@@ -294,10 +304,31 @@
     } catch (e) { console.warn('schedule', e); }
   }
 
-  // ------------------------------------------------------------------ formatting
-  const fmtTime = iso => new Date(iso).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' });
-  const fmtDate = iso => new Date(iso).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const fmtDay = iso => new Date(iso).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
+  // ------------------------------------------------------------------ formatting (always Jordan time)
+  const TZ = 'Asia/Amman';
+  const fmtTime = iso => new Date(iso).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit', timeZone: TZ });
+  const fmtDate = iso => new Date(iso).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ });
+  const fmtDay = iso => new Date(iso).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ });
+
+  // ---- team logos: ESPN logo → ESPN logo by id → coloured initials badge (never a blank)
+  function hue(str) { let h = 0; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+  function badgeSrc(name) {
+    const words = String(name || '?').replace(/^(al|fc|cf|ac|as|sc|afc)\s+/i, '').split(/\s+/).filter(Boolean);
+    const ini = (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).toUpperCase();
+    const h = hue(name);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${h},70%,48%)"/><stop offset="1" stop-color="hsl(${(h + 40) % 360},70%,28%)"/></linearGradient></defs><path d="M50 4 L90 18 V50 C90 74 72 90 50 97 C28 90 10 74 10 50 V18 Z" fill="url(#g)" stroke="#fff" stroke-opacity=".7" stroke-width="3"/><text x="50" y="60" font-family="Arial" font-weight="bold" font-size="30" fill="#fff" text-anchor="middle">${ini.replace(/[<&]/g, '')}</text></svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+  window.logoErr = img => {
+    const step = +(img.dataset.step || 0);
+    img.dataset.step = step + 1;
+    if (step === 0 && img.dataset.id && !/espncdn\.com\/i\/teamlogos\/soccer\/500\/\d+\.png/.test(img.src)) img.src = `https://a.espncdn.com/i/teamlogos/soccer/500/${img.dataset.id}.png`;
+    else { img.onerror = null; img.src = badgeSrc(img.dataset.n); }
+  };
+  function logoImg(t, cls) {
+    const src = t.logo || (t.id ? `https://a.espncdn.com/i/teamlogos/soccer/500/${t.id}.png` : badgeSrc(t.name));
+    return `<img class="${cls || 'logo'}" src="${esc(src)}" data-n="${esc(t.name || '')}" data-id="${esc(t.id || '')}" alt="" loading="lazy" onerror="logoErr(this)">`;
+  }
   function daysTag(iso) {
     const d = C.daysLeft(iso);
     if (d <= 0) return 'اليوم'; if (d === 1) return 'غداً'; if (d === 2) return 'بعد يومين';
@@ -310,6 +341,7 @@
   // ------------------------------------------------------------------ rendering: home
   let clockTimer = null;
   function render() { renderHome(); renderFavs(); }
+  const KEEP_RESULT_MS = 4 * 3600000;   // finished matches stay as "result" this long after kick-off… then vanish
   function renderHome() {
     const ms = S.matches.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
     const leagues = Array.from(new Set(ms.map(m => m.league.slug)));
@@ -317,17 +349,18 @@
     $('#leagueChips').innerHTML = ms.length > 1 && leagues.length > 1 ? [`<button class="chip ${S.leagueFilter === 'all' ? 'on' : ''}" data-l="all">الكل (${ms.length})</button>`]
       .concat(leagues.map(l => `<button class="chip ${S.leagueFilter === l ? 'on' : ''}" data-l="${esc(l)}">${esc(L.leagueAr(l, (ms.find(m => m.league.slug === l) || {}).league.name))}</button>`)).join('') : '';
     const shown = ms.filter(m => S.leagueFilter === 'all' || m.league.slug === S.leagueFilter);
-
+    renderStats();
+    renderFavStrip();
     if (!S.favs.length || S.favs.length < 2 && S.settings.mode === 'both') {
       $('#hero').innerHTML = '';
       $('#matchList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>${S.favs.length ? 'أضف فريقاً آخر على الأقل' : 'ابدأ بإضافة فرقك المفضلة'}</h3>
         <p>يذكّرك التطبيق عندما يلعب فريقان من مفضلتك ضد بعض — مثل الأردن والسعودية، أو ريال مدريد وبرشلونة.</p>
-        <button class="btn" data-go="add">➕ إضافة فرق ومنتخبات</button></div>`;
+        <button class="btn" data-quick="1">🔍 ابحث عن فريق</button></div>`;
       return;
     }
-    renderStats();
     if (!ms.length && S.refreshing) { $('#hero').innerHTML = ''; $('#matchList').innerHTML = skeleton(); return; }
-    const next = ms.find(m => m.status.state !== 'post');
+    const live = ms.filter(m => m.status.state === 'in');
+    const next = live[0] || ms.find(m => m.status.state === 'pre');
     $('#hero').innerHTML = next ? heroHtml(next) : '';
     if (!shown.length) {
       $('#matchList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>لا توجد مباريات قادمة بين فرقك المفضلة</h3>
@@ -336,7 +369,7 @@
     } else {
       let html = '', lastDay = '';
       shown.forEach((m, i) => {
-        const day = fmtDay(m.date);
+        const day = m.status.state === 'in' ? '🔴 مباشر الآن' : m.status.state === 'post' ? '🏁 انتهت مؤخراً' : fmtDay(m.date);
         if (day !== lastDay) { html += `<div class="day-h">${esc(day)}</div>`; lastDay = day; }
         html += cardHtml(m, i);
       });
@@ -345,57 +378,84 @@
     startClock(next);
   }
   function greeting() {
-    const h = new Date().getHours();
+    const h = +new Date().toLocaleString('en-GB', { hour: 'numeric', hour12: false, timeZone: TZ });
     return h < 12 ? 'صباح الخير ☀️' : h < 18 ? 'مساء الخير 🌤️' : 'مساء الخير 🌙';
   }
   function renderStats() {
     const el = $('#stats'); if (!el) return;
-    const today = S.matches.filter(m => C.daysLeft(m.date) === 0).length;
-    el.innerHTML = `<div class="greet"><b>${greeting()}</b><span>${today ? `لديك ${today} ${today === 1 ? 'مباراة' : 'مباريات'} اليوم ⚽` : 'جاهزون لتذكيرك بكل مباراة مهمة'}</span></div>
+    const today = S.matches.filter(m => C.daysLeft(m.date) === 0 && m.status.state !== 'post').length;
+    const live = S.matches.filter(m => m.status.state === 'in').length;
+    el.innerHTML = `<div class="greet"><b>${greeting()}</b><span>${live ? `🔴 ${live} ${live === 1 ? 'مباراة' : 'مباريات'} مباشرة الآن` : today ? `لديك ${today} ${today === 1 ? 'مباراة' : 'مباريات'} اليوم ⚽` : 'جاهزون لتذكيرك بكل مباراة مهمة'}</span></div>
       <div class="stats">
         <div class="stat"><b>${S.favs.length}</b><small>فريق مفضل</small></div>
-        <div class="stat"><b>${S.matches.length}</b><small>مباراة قادمة</small></div>
+        <div class="stat"><b>${S.matches.filter(m => m.status.state !== 'post').length}</b><small>مباراة قادمة</small></div>
         <div class="stat"><b>${activeReminderCount()}</b><small>تذكير مجدول</small></div>
       </div>`;
+  }
+  // favourites strip under the matches: each team + its own next match
+  function renderFavStrip() {
+    const el = $('#favStrip'); if (!el) return;
+    if (!S.favs.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="day-h">⭐ فرقي المفضلة ومبارياتها القادمة</div><div class="fav-grid">` + S.favs.map((f, i) => {
+      const n = S.teamNext[f.id];
+      const other = n ? (n.home.id === f.id ? n.away : n.home) : null;
+      return `<div class="fav-card" data-fix="${esc(f.id)}" style="animation-delay:${i * 40}ms">${logoImg(f, 'fav-logo')}<b>${esc(f.ar || f.name)}</b>
+        ${n ? `<small>ضد ${esc(teamAr(other))}</small><small>${esc(fmtDay(n.date))} • ${esc(fmtTime(n.date))}</small><span class="tag days">${esc(daysTag(n.date))}</span>` : '<small class="hint">لا مباريات معلنة</small>'}</div>`;
+    }).join('') + `</div>`;
   }
   function skeleton() {
     return Array.from({ length: 3 }, () => `<div class="mcard skel"><div class="sk sk-line"></div><div class="m-row"><div class="sk sk-circle"></div><div class="sk sk-line short"></div><div class="sk sk-circle"></div></div></div>`).join('');
   }
+  // channels for a match: exact Arabic channel (scraped) or the competition default, + Amos 4°W channel
+  function chan(m) {
+    const tv = S.tv[m.id] || {}, def = CH.defaultsFor(m.league.slug);
+    const user = S.settings.leagueChannels[m.league.slug];
+    return { ar: tv.channel || def.ar || '', exact: !!tv.channel, comm: tv.commentator || '', amos: user || def.il || '' };
+  }
+  function chanTags(m, cls) {
+    const c = chan(m), t = cls || 'tag';
+    return (c.ar ? `<span class="${t} tv ${c.exact ? 'exact' : ''}">📺 ${esc(c.ar)}</span>` : '') +
+      (c.comm ? `<span class="${t}">🎙️ ${esc(c.comm)}</span>` : '') +
+      (c.amos ? `<span class="${t} amos">🛰️ عاموس: ${esc(c.amos)}</span>` : '');
+  }
+  // RTL layout: home team is on the right, so the right-hand number must be the home score
+  const scoreTxt = m => `<span dir="ltr">${esc(m.away.score)} - ${esc(m.home.score)}</span>`;
+  function liveLine(m) {
+    const st = C.statusAr(m.status);
+    const clock = /استراحة/.test(st) ? '' : (m.status.clock || '');
+    return st + (clock && m.status.state === 'in' ? ` • ${clock}` : '');
+  }
   function heroHtml(m) {
     const live = m.status.state === 'in';
-    const tv = S.tv[m.id] || {}, mine = S.settings.leagueChannels[m.league.slug];
-    return `<div class="hero" data-m="${esc(m.id)}">
-      <div class="hero-top"><span>🏆 ${esc(leagueName(m))}</span><span>${live ? '<span class="pill live">مباشر ' + esc(m.status.clock) + '</span>' : 'المباراة القادمة'}</span></div>
+    return `<div class="hero ${live ? 'is-live' : ''}" data-m="${esc(m.id)}">
+      <div class="hero-top"><span>🏆 ${esc(leagueName(m))}</span><span>${live ? '<span class="pill live">● ' + esc(liveLine(m)) + '</span>' : 'المباراة القادمة'}</span></div>
       <div class="hero-teams">
-        <div class="hero-team"><img src="${esc(m.home.logo)}" alt="" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.home))}</div></div>
-        <div class="vs">${live ? esc(m.home.score) + ' - ' + esc(m.away.score) : 'VS'}</div>
-        <div class="hero-team"><img src="${esc(m.away.logo)}" alt="" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.away))}</div></div>
+        <div class="hero-team">${logoImg(m.home)}<div>${esc(teamAr(m.home))}</div></div>
+        <div class="vs ${live ? 'score' : ''}">${live ? scoreTxt(m) : 'VS'}</div>
+        <div class="hero-team">${logoImg(m.away)}<div>${esc(teamAr(m.away))}</div></div>
       </div>
       ${live ? '' : `<div class="clock" id="clock"><div><b id="cd-d">0</b><small>يوم</small></div><div><b id="cd-h">0</b><small>ساعة</small></div><div><b id="cd-m">0</b><small>دقيقة</small></div><div><b id="cd-s">0</b><small>ثانية</small></div></div>`}
-      <div class="hero-meta"><span class="pill">🗓️ ${esc(fmtDate(m.date))}</span><span class="pill">🕒 ${esc(fmtTime(m.date))}</span>
-        ${tv.channel ? `<span class="pill">📺 ${esc(tv.channel)}</span>` : ''}${tv.commentator ? `<span class="pill">🎙️ ${esc(tv.commentator)}</span>` : ''}${mine ? `<span class="pill">📡 ${esc(mine)}</span>` : ''}</div>
+      <div class="hero-meta"><span class="pill">🗓️ ${esc(fmtDate(m.date))}</span><span class="pill">🕒 ${esc(fmtTime(m.date))} بتوقيت الأردن</span>${chanTags(m, 'pill')}</div>
     </div>`;
   }
   function cardHtml(m, i) {
-    const tv = S.tv[m.id] || {}, mine = S.settings.leagueChannels[m.league.slug];
     const live = m.status.state === 'in', post = m.status.state === 'post';
-    const mid = live || post ? `<b class="score">${esc(m.home.score)} - ${esc(m.away.score)}</b><span>${live ? 'مباشر ' + esc(m.status.clock) : 'انتهت'}</span>`
-      : `<b>${esc(fmtTime(m.date))}</b><span>${esc(m.stage && m.stage !== m.league.name ? m.stage : '')}</span>`;
-    return `<div class="mcard ${S.muted[m.id] ? 'muted' : ''}" data-m="${esc(m.id)}" style="animation-delay:${Math.min(i, 10) * 50}ms">
-      <button class="bell" data-bell="${esc(m.id)}" title="التذكير">${S.muted[m.id] ? '🔕' : '🔔'}</button>
-      <div class="m-league"><span>🏆 ${esc(leagueName(m))}</span></div>
+    const c = chan(m);
+    const mid = live || post ? `<b class="score">${scoreTxt(m)}</b><span class="${live ? 'live-txt' : ''}">${esc(liveLine(m))}</span>`
+      : `<b>${esc(fmtTime(m.date))}</b><span>بتوقيت الأردن</span>`;
+    return `<div class="mcard ${S.muted[m.id] ? 'muted' : ''} ${live ? 'is-live' : ''} ${post ? 'is-post' : ''}" data-m="${esc(m.id)}" style="animation-delay:${Math.min(i, 10) * 60}ms">
+      ${post ? '' : `<button class="bell" data-bell="${esc(m.id)}" title="التذكير">${S.muted[m.id] ? '🔕' : '🔔'}</button>`}
+      <div class="m-league"><span>🏆 ${esc(leagueName(m))}${m.stage && !/regular|season/i.test(m.stage) ? ' • ' + esc(m.stage) : ''}</span></div>
       <div class="m-row">
-        <div class="m-team"><img src="${esc(m.home.logo)}" alt="" loading="lazy" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.home))}</div></div>
+        <div class="m-team">${logoImg(m.home)}<div>${esc(teamAr(m.home))}</div></div>
         <div class="m-mid">${mid}</div>
-        <div class="m-team"><img src="${esc(m.away.logo)}" alt="" loading="lazy" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.away))}</div></div>
+        <div class="m-team">${logoImg(m.away)}<div>${esc(teamAr(m.away))}</div></div>
       </div>
       ${!live && !post ? `<div class="prog"><i style="width:${Math.max(4, Math.min(100, 100 - (new Date(m.date) - Date.now()) / (7 * 864000)))}%"></i></div>` : ''}
       <div class="m-foot">
-        ${live ? '<span class="tag live">🔴 مباشر</span>' : post ? '' : `<span class="tag days">⏳ ${esc(daysTag(m.date))}</span>`}
-        ${tv.channel ? `<span class="tag tv">📺 ${esc(tv.channel)}</span>` : ''}
-        ${tv.commentator ? `<span class="tag">🎙️ ${esc(tv.commentator)}</span>` : ''}
-        ${mine ? `<span class="tag">📡 ${esc(mine)}</span>` : ''}
-        ${!tv.channel && !mine && !post ? '<span class="tag">📺 القناة تُعلن قبل المباراة</span>' : ''}
+        ${live ? '<span class="tag live">● مباشر</span>' : post ? '<span class="tag">🏁 النتيجة النهائية — سيُحذف قريباً</span>' : `<span class="tag days">⏳ ${esc(daysTag(m.date))}</span><span class="tag">🗓️ ${esc(fmtDay(m.date))}</span>`}
+        ${post ? '' : chanTags(m)}
+        ${!c.ar && !c.amos && !post ? '<span class="tag">📺 القناة تُعلن قبل المباراة</span>' : ''}
       </div>
     </div>`;
   }
@@ -405,84 +465,131 @@
     const tick = () => {
       const ms = new Date(m.date).getTime() - Date.now();
       if (!$('#cd-d')) return clearInterval(clockTimer);
-      if (ms <= 0) { clearInterval(clockTimer); setTimeout(() => refresh(), 60000); return; }
+      if (ms <= 0) { clearInterval(clockTimer); liveTick(true); return; }
       const s = Math.floor(ms / 1000);
-      $('#cd-d').textContent = Math.floor(s / 86400);
-      $('#cd-h').textContent = String(Math.floor(s % 86400 / 3600)).padStart(2, '0');
-      $('#cd-m').textContent = String(Math.floor(s % 3600 / 60)).padStart(2, '0');
-      $('#cd-s').textContent = String(s % 60).padStart(2, '0');
+      setDigit('#cd-d', Math.floor(s / 86400));
+      setDigit('#cd-h', String(Math.floor(s % 86400 / 3600)).padStart(2, '0'));
+      setDigit('#cd-m', String(Math.floor(s % 3600 / 60)).padStart(2, '0'));
+      setDigit('#cd-s', String(s % 60).padStart(2, '0'));
     };
     tick(); clockTimer = setInterval(tick, 1000);
   }
+  function setDigit(sel, v) { const el = $(sel); if (!el) return; v = String(v); if (el.textContent !== v) { el.textContent = v; el.classList.remove('flip'); void el.offsetWidth; el.classList.add('flip'); } }
+
+  // ------------------------------------------------------------------ live scores (light polling of ESPN summaries)
+  const summaryCache = {};
+  async function fetchSummary(m) {
+    const d = await http(`${ESPN}/${m.league.slug || 'all'}/summary?event=${m.id}`);
+    const s = C.parseSummary(d);
+    summaryCache[m.id] = { at: Date.now(), s };
+    if (s.status) m.status = Object.assign({}, m.status, s.status);
+    if (s.home && s.home.id === m.home.id) m.home.score = s.home.score;
+    if (s.away && s.away.id === m.away.id) m.away.score = s.away.score;
+    return s;
+  }
+  let liveBusy = false;
+  async function liveTick(force) {
+    if (liveBusy) return; liveBusy = true;
+    try {
+      const now = Date.now();
+      const due = S.matches.filter(m => m.status.state === 'in' || (m.status.state === 'pre' && new Date(m.date) - now < 5 * 60000 && now - new Date(m.date) < 3 * 3600000));
+      if (!due.length && !force) return;
+      const before = due.map(m => m.status.state);
+      await pool(due, 3, fetchSummary);
+      const ended = due.filter((m, k) => m.status.state === 'post' && before[k] !== 'post');
+      if (ended.length) await clearReminders(ended);
+      save(); renderHome();
+      const open = $('#sheet').dataset.match; if (open && due.some(m => m.id === open)) showMatch(open, true);
+    } catch (e) { } finally { liveBusy = false; }
+  }
 
   // ------------------------------------------------------------------ match details sheet
-  function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); $('#sheetBg').classList.remove('hidden'); }
-  function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBg').classList.add('hidden'); }
+  function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); $('#sheetBg').classList.remove('hidden'); delete $('#sheet').dataset.match; }
+  function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBg').classList.add('hidden'); delete $('#sheet').dataset.match; }
   function detailHtml(m) {
-    const tv = S.tv[m.id] || {}, mine = S.settings.leagueChannels[m.league.slug];
+    const c = chan(m), tv = S.tv[m.id] || {};
     const ms = new Date(m.date).getTime() - Date.now();
     const plan = C.reminderPlan(m, S.settings).filter(r => r.kind !== 'repeat');
+    const live = m.status.state === 'in', post = m.status.state === 'post';
     const item = (ic, label, val) => `<div class="d-item"><span class="ic">${ic}</span><div><small>${label}</small><b>${val}</b></div></div>`;
-    return `<div class="d-teams">
-        <div><img src="${esc(m.home.logo)}" alt="" onerror="this.src='img/ball.svg'"><b>${esc(teamAr(m.home))}</b></div>
-        <div class="vs">${m.status.state === 'pre' ? 'VS' : esc(m.home.score) + ' - ' + esc(m.away.score)}</div>
-        <div><img src="${esc(m.away.logo)}" alt="" onerror="this.src='img/ball.svg'"><b>${esc(teamAr(m.away))}</b></div>
+    return `<div class="d-head ${live ? 'is-live' : ''}">
+        ${live || post ? `<div class="d-status ${live ? 'live' : ''}">${live ? '● ' : ''}${esc(liveLine(m))}</div>` : ''}
+        <div class="d-teams">
+          <div>${logoImg(m.home)}<b>${esc(teamAr(m.home))}</b></div>
+          <div class="vs ${live || post ? 'score' : ''}">${m.status.state === 'pre' ? 'VS' : scoreTxt(m)}</div>
+          <div>${logoImg(m.away)}<b>${esc(teamAr(m.away))}</b></div>
+        </div>
       </div>
+      <div id="d-live"></div>
       <div class="d-grid">
         ${item('🏆', 'البطولة', esc(leagueName(m)) + (m.stage ? ' — ' + esc(m.stage) : ''))}
         ${item('🗓️', 'اليوم والتاريخ', esc(fmtDate(m.date)))}
-        ${item('🕒', 'الساعة (بتوقيت جهازك)', esc(fmtTime(m.date)) + (m.timeValid ? '' : ' (الموعد غير نهائي)'))}
-        ${m.status.state === 'pre' ? item('⏳', 'المتبقي', esc(C.countdownAr(ms))) : item('📊', 'الحالة', m.status.state === 'in' ? 'مباشر ' + esc(m.status.clock) : 'انتهت')}
-        ${item('📺', 'القناة الناقلة (عربية)', tv.channel ? esc(tv.channel) : '<span class="hint">لم تُعلن بعد</span>')}
-        ${item('🎙️', 'المعلق', tv.commentator ? esc(tv.commentator) : '<span class="hint">لم يُعلن بعد</span>')}
-        ${mine ? item('📡', 'قناتي لهذه البطولة', esc(mine)) : ''}
+        ${item('🕒', 'الساعة (بتوقيت الأردن)', esc(fmtTime(m.date)) + (m.timeValid ? '' : ' (الموعد غير نهائي)'))}
+        ${m.status.state === 'pre' ? item('⏳', 'المتبقي', esc(C.countdownAr(ms))) : item('📊', 'الحالة', esc(liveLine(m)))}
+        ${item('📺', c.exact ? 'القناة الناقلة (عربية)' : 'القناة المعتادة لهذه البطولة (عربية)', c.ar ? esc(c.ar) : '<span class="hint">لم تُعلن بعد</span>')}
+        ${item('🎙️', 'المعلق', c.comm ? esc(c.comm) : '<span class="hint">لم يُعلن بعد</span>')}
+        ${item('🛰️', 'على قمر عاموس 4° غرب', c.amos ? esc(c.amos) : '<span class="hint">غير معروفة — أضفها من الإعدادات</span>')}
         ${m.broadcasts.length ? item('🌍', 'قنوات عالمية', esc(m.broadcasts.join('، '))) : ''}
         ${m.venue ? item('🏟️', 'الملعب', esc(m.venue)) : ''}
-        ${plan.length && !S.muted[m.id] ? item('🔔', 'التذكيرات', plan.map(r => r.off === 0 ? 'عند البداية' : 'قبل ' + esc(C.durationAr(r.off))).join('، ')) : item('🔕', 'التذكيرات', S.muted[m.id] ? 'متوقفة لهذه المباراة' : 'لا يوجد')}
+        ${post ? '' : (plan.length && !S.muted[m.id] ? item('🔔', 'التذكيرات', plan.map(r => r.off === 0 ? 'عند البداية' : 'قبل ' + esc(C.durationAr(r.off))).join('، ')) : item('🔕', 'التذكيرات', S.muted[m.id] ? 'متوقفة لهذه المباراة' : 'لا يوجد'))}
         ${tv.noNames ? `<p class="hint">لمعرفة القناة والمعلق تلقائياً اكتب الاسم العربي للفريق من صفحة «المفضلة» (زر ✏️).</p>` : ''}
-        ${tv.src ? `<p class="hint">المصدر: ${esc(tv.src)} — آخر فحص ${esc(new Date(tv.at).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }))}</p>` : ''}
+        <p class="hint">${c.exact ? `القناة من ${esc(tv.src || 'المواقع الرياضية')}.` : 'القناة المعروضة هي الناقل المعتاد للبطولة، وتُستبدل بالقناة الدقيقة فور إعلانها.'} قنوات عاموس تقديرية ويمكن تعديلها من الإعدادات.</p>
       </div>
       <div id="d-extra"></div>
       <div class="d-actions">
-        <button class="btn" data-act="tv" data-id="${esc(m.id)}">🔄 تحديث القناة والمعلق</button>
-        <button class="btn ghost" data-act="mute" data-id="${esc(m.id)}">${S.muted[m.id] ? '🔔 تشغيل التذكير' : '🔕 إيقاف التذكير'}</button>
+        ${post ? '' : `<button class="btn" data-act="tv" data-id="${esc(m.id)}">🔄 تحديث القناة والمعلق</button>
+        <button class="btn ghost" data-act="mute" data-id="${esc(m.id)}">${S.muted[m.id] ? '🔔 تشغيل التذكير' : '🔕 إيقاف التذكير'}</button>`}
         ${tv.url ? `<button class="btn ghost" data-act="open" data-url="${esc(tv.url)}">🔗 صفحة المباراة</button>` : ''}
-        <button class="btn ghost" data-act="lstv" data-q="${esc(m.home.name + ' vs ' + m.away.name)}">🛰️ قنوات كل الدول</button>
         <button class="btn ghost" data-act="share" data-id="${esc(m.id)}">📤 مشاركة</button>
       </div>`;
   }
-  function showMatch(id) {
+  function showMatch(id, keepScroll) {
     const m = S.matches.find(x => x.id === id); if (!m) return;
+    const top = $('#sheet').scrollTop;
     openSheet(detailHtml(m));
-    loadExtra(m);
+    $('#sheet').dataset.match = id;
+    if (keepScroll) $('#sheet').scrollTop = top;
+    renderExtra(m);
   }
-  // head-to-head + recent form (ESPN match summary) — shown only when available
-  const extraCache = {};
-  async function loadExtra(m) {
-    const box = () => $('#d-extra');
+  async function renderExtra(m) {
     try {
-      const d = extraCache[m.id] || (extraCache[m.id] = await http(`${ESPN}/${m.league.slug || 'all'}/summary?event=${m.id}`));
-      let html = '';
-      const forms = ((d.boxscore && d.boxscore.form) || []).map(f => ({ id: String(f.team && f.team.id), ev: (f.events || []).slice(0, 5) }));
-      const badge = r => { const k = String(r || '').toUpperCase(); return k ? `<i class="fm ${k}">${k === 'W' ? 'ف' : k === 'L' ? 'خ' : 'ت'}</i>` : ''; };
-      if (forms.length) {
-        html += `<h4 class="sec">📈 آخر 5 مباريات</h4>` + [m.home, m.away].map(t => {
-          const f = forms.find(x => x.id === t.id); if (!f || !f.ev.length) return '';
-          return `<div class="form-row"><span>${esc(teamAr(t))}</span><span>${f.ev.map(e => badge(e.gameResult)).join('')}</span></div>`;
+      const cached = summaryCache[m.id];
+      const s = cached && Date.now() - cached.at < 45000 ? cached.s : await fetchSummary(m);
+      if ($('#sheet').dataset.match !== m.id) return;
+      const name = id => id === m.home.id ? teamAr(m.home) : id === m.away.id ? teamAr(m.away) : '';
+      let live = '';
+      if (s.events.length) {
+        const ic = { goal: '⚽', yellow: '🟨', red: '🟥', sub: '🔄' };
+        live += `<h4 class="sec">⏱️ أحداث المباراة</h4><div class="timeline">` + s.events.map(e =>
+          `<div class="ev ${e.teamId === m.home.id ? 'home' : 'away'} ${e.kind}"><span class="ev-clock">${esc(e.clock)}</span><span class="ev-ic">${ic[e.kind]}</span><span class="ev-who">${esc(e.who)}${e.pen ? ' (ركلة جزاء)' : ''}${e.own ? ' (عكسي)' : ''}${e.kind === 'sub' && e.extra ? ' ⇄ ' + esc(e.extra) : ''}<small>${esc(name(e.teamId))}</small></span></div>`).join('') + `</div>`;
+      }
+      if (s.stats.length) {
+        live += `<h4 class="sec">📊 إحصائيات المباراة</h4>` + s.stats.map(st => {
+          const a = parseFloat(st.byTeam[m.home.id]) || 0, b = parseFloat(st.byTeam[m.away.id]) || 0, t = a + b || 1;
+          return `<div class="stat-row"><div class="stat-nums"><b>${esc(st.byTeam[m.home.id])}</b><span>${esc(st.label)}</span><b>${esc(st.byTeam[m.away.id])}</b></div>
+            <div class="stat-bar"><i class="h" style="width:${a / t * 100}%"></i><i class="a" style="width:${b / t * 100}%"></i></div></div>`;
         }).join('');
       }
-      const h2h = ((d.headToHeadGames || [])[0] || {}).events || [];
-      const rows = h2h.slice(0, 5).map(e => {
-        const hs = e.homeTeamScore, as = e.awayTeamScore; if (hs == null || as == null) return '';
-        const home = String(e.homeTeamId) === m.home.id ? m.home : String(e.homeTeamId) === m.away.id ? m.away : null;
-        const away = home === m.home ? m.away : m.home;
-        const dt = e.gameDate ? new Date(e.gameDate).toLocaleDateString(LOCALE, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-        return `<div class="h2h"><small>${esc(dt)}${e.leagueName ? ' • ' + esc(e.leagueName) : ''}</small><b>${esc(home ? teamAr(home) : '')} ${esc(hs)} - ${esc(as)} ${esc(home ? teamAr(away) : '')}</b></div>`;
+      if (s.lineups.length) {
+        live += `<h4 class="sec">👕 التشكيلة الأساسية</h4><div class="lineups">` + [m.home, m.away].map(t => {
+          const l = s.lineups.find(x => x.teamId === t.id); if (!l) return '';
+          return `<div class="lu"><b>${esc(teamAr(t))}${l.formation ? ' <small>(' + esc(l.formation) + ')</small>' : ''}</b>${l.starters.map(p => `<div><i>${esc(p.n)}</i>${esc(p.name)}</div>`).join('')}</div>`;
+        }).join('') + `</div>`;
+      }
+      if ($('#d-live')) $('#d-live').innerHTML = live ? `<div class="extra">${live}</div>` : '';
+      let extra = '';
+      const badge = r => r ? `<i class="fm ${r}">${r === 'W' ? 'ف' : r === 'L' ? 'خ' : 'ت'}</i>` : '';
+      const forms = [m.home, m.away].map(t => { const f = s.form.find(x => x.id === t.id); return f && f.res.length ? `<div class="form-row"><span>${esc(teamAr(t))}</span><span>${f.res.map(badge).join('')}</span></div>` : ''; }).join('');
+      if (forms) extra += `<h4 class="sec">📈 آخر 5 مباريات</h4>` + forms;
+      if (s.h2h.length) extra += `<h4 class="sec">⚔️ آخر المواجهات بينهما</h4>` + s.h2h.map(e => {
+        const home = e.homeId === m.home.id ? m.home : m.away, away = home === m.home ? m.away : m.home;
+        const dt = e.date ? new Date(e.date).toLocaleDateString(LOCALE, { year: 'numeric', month: 'short', day: 'numeric', timeZone: TZ }) : '';
+        return `<div class="h2h"><small>${esc(dt)}${e.league ? ' • ' + esc(e.league) : ''}</small><b>${esc(teamAr(home))} ${esc(e.hs)} - ${esc(e.as)} ${esc(teamAr(away))}</b></div>`;
       }).join('');
-      if (rows) html += `<h4 class="sec">⚔️ آخر المواجهات بينهما</h4>` + rows;
-      if (box() && html) box().innerHTML = `<div class="extra">${html}</div>`;
+      if ($('#d-extra')) $('#d-extra').innerHTML = extra ? `<div class="extra">${extra}</div>` : '';
     } catch (e) { }
   }
+
   async function sheetAction(btn) {
     const act = btn.dataset.act;
     if (act === 'tv') {
@@ -536,7 +643,7 @@
       return;
     }
     $('#favList').innerHTML = list.map((f, i) => `<div class="team-row" style="animation-delay:${i * 40}ms">
-      <img src="${esc(f.logo)}" alt="" onerror="this.src='img/ball.svg'">
+      ${logoImg(f)}
       <div class="tn"><b>${esc(f.ar || f.name)}</b><small>${esc(f.name)}${f.leagues && f.leagues[0] ? ' • ' + esc(L.leagueAr(f.leagues[0])) : ''}</small></div>
       <button class="small" data-edit="${esc(f.id)}" title="الاسم العربي">✏️</button>
       <button class="small" data-fix="${esc(f.id)}" title="مباريات الفريق">📅</button>
@@ -550,7 +657,7 @@
       const ids = favIds();
       $('#sheetBody').innerHTML = `<h3>📅 مباريات ${esc(f.ar || f.name)} القادمة</h3>` + (ms.length ? ms.map(m => {
         const other = m.home.id === id ? m.away : m.home; const both = ids.has(other.id);
-        return `<div class="team-row"><img src="${esc(other.logo)}" alt="" onerror="this.src='img/ball.svg'"><div class="tn"><b>${both ? '⭐ ' : ''}ضد ${esc(teamAr(other))}</b>
+        return `<div class="team-row">${logoImg(other)}<div class="tn"><b>${both ? '⭐ ' : ''}ضد ${esc(teamAr(other))}</b>
           <small>${esc(fmtDay(m.date))} — ${esc(fmtTime(m.date))} • ${esc(leagueName(m))}</small></div><span class="tag days">${esc(daysTag(m.date))}</span></div>`;
       }).join('') + '<p class="hint">⭐ = الخصم من مفضلتك (سيصلك تذكير لها).</p>' : '<p class="hint">لا توجد مباريات معلنة حالياً.</p>');
     } catch (e) { $('#sheetBody').innerHTML = '<p class="hint">تعذر التحميل — تحقق من الإنترنت.</p>'; }
@@ -570,14 +677,14 @@
   // ------------------------------------------------------------------ add / search view
   function teamRowHtml(t, i) {
     const on = !!favById(t.id);
-    return `<div class="team-row" style="animation-delay:${Math.min(i, 15) * 30}ms"><img src="${esc(t.logo)}" alt="" loading="lazy" onerror="this.src='img/ball.svg'">
+    return `<div class="team-row" style="animation-delay:${Math.min(i, 15) * 30}ms">${logoImg(t)}
       <div class="tn"><b>${esc(N.arabicName(t.name) || t.name)}</b><small>${esc(t.name)}${t.sub ? ' • ' + esc(t.sub) : ''}</small></div>
       <button class="star ${on ? 'on' : ''}" data-fav='${esc(JSON.stringify({ id: t.id, name: t.name, logo: t.logo, league: t.league }))}'>${on ? '★' : '☆'}</button></div>`;
   }
   async function doSearch() {
     const q = $('#q').value;
     if (!q.trim()) { $('#searchResults').innerHTML = ''; return; }
-    $('#searchResults').innerHTML = '<p class="hint loading-dots">جاري البحث</p>';
+    $('#searchResults').innerHTML = skeletonRows();
     try {
       const r = await searchTeams(q);
       $('#searchResults').innerHTML = r.length ? r.map(teamRowHtml).join('') : `<p class="hint">لا نتائج. جرّب الاسم بالإنجليزية (مثلاً: Al Faisaly) أو تصفّح الدوري بالأسفل.</p>`;
@@ -613,7 +720,11 @@
     document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === st.theme));
     $('#lcLeague').innerHTML = L.LEAGUES.map(l => `<option value="${esc(l.slug)}">${esc(l.ar)}</option>`).join('');
     const lc = Object.entries(st.leagueChannels);
-    $('#leagueChannels').innerHTML = lc.length ? lc.map(([k, v]) => `<div class="lc"><span>🏆 ${esc(L.leagueAr(k))}: <b>${esc(v)}</b></span><button class="small" data-dellc="${esc(k)}">✕</button></div>`).join('') : '';
+    $('#leagueChannels').innerHTML = lc.length ? '<p class="hint">قنواتك المخصصة:</p>' + lc.map(([k, v]) => `<div class="lc"><span>🏆 ${esc(L.leagueAr(k))}: <b>${esc(v)}</b></span><button class="small" data-dellc="${esc(k)}">✕</button></div>`).join('') : '';
+    $('#defaultChannels').innerHTML = `<details><summary>عرض القنوات الافتراضية لكل بطولة</summary>` + L.LEAGUES.filter(l => CH.DEFAULT_CHANNELS[l.slug]).map(l => {
+      const d = CH.DEFAULT_CHANNELS[l.slug];
+      return `<div class="lc col"><b>🏆 ${esc(l.ar)}</b>${d.ar ? `<span>📺 ${esc(d.ar)}</span>` : ''}${d.il ? `<span>🛰️ عاموس: ${esc(st.leagueChannels[l.slug] || d.il)}</span>` : ''}</div>`;
+    }).join('') + `</details>`;
   }
   function settingsChanged(resched) { save(); renderSettings(); if (resched) scheduleAll(); }
   function applyTheme() {
@@ -654,6 +765,7 @@
     if (d.go) { closeSheet(); return go(d.go); }
     if (d.bell) { e.stopPropagation(); return toggleMute(d.bell); }
     if (d.l) { S.leagueFilter = d.l; return renderHome(); }
+    if (d.quick) { closeSheet(); return openQuickSearch(); }
     if (d.pop) { $('#q').value = d.pop; return doSearch(); }
     if (d.fav) { const t = JSON.parse(d.fav); return addFav(t, el); }
     if (d.unfav) return removeFav(d.unfav);
@@ -713,6 +825,27 @@
     });
   })();
 
+  // quick team search (from the top bar / favourites) — no need to open a league
+  function openQuickSearch() {
+    openSheet(`<h3>🔍 ابحث عن نادٍ أو منتخب</h3><div class="search"><input id="qq" type="search" placeholder="اكتب اسم الفريق بالعربي أو الإنجليزي" autocomplete="off"></div><div id="qqRes"><p class="hint">مثال: الفيصلي، الأهلي، Liverpool، المغرب…</p></div>`);
+    const inp = $('#qq'); setTimeout(() => inp.focus(), 250);
+    let t = null;
+    inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => runSearch(inp.value, '#qqRes'), 450); });
+  }
+  async function runSearch(q, target) {
+    const box = $(target); if (!box) return;
+    if (!q.trim()) { box.innerHTML = ''; return; }
+    box.innerHTML = skeletonRows();
+    try {
+      const r = await searchTeams(q);
+      if ($(target)) $(target).innerHTML = r.length ? r.map(teamRowHtml).join('') : '<p class="hint">لا نتائج — جرّب الاسم بالإنجليزية.</p>';
+    } catch (e) { if ($(target)) $(target).innerHTML = '<p class="hint">تعذر البحث — تحقق من الإنترنت.</p>'; }
+  }
+  function skeletonRows() { return Array.from({ length: 3 }, () => '<div class="team-row"><div class="sk sk-circle" style="width:38px;height:38px;margin:0"></div><div class="tn"><div class="sk sk-line" style="width:60%;margin:0"></div></div></div>').join(''); }
+  $('#btnSearchTop').onclick = openQuickSearch;
+  let fqT = null;
+  $('#favQ').addEventListener('input', e => { clearTimeout(fqT); fqT = setTimeout(() => runSearch(e.target.value, '#favQRes'), 450); });
+
   // onboarding (first launch only)
   function onboarding() {
     if (store.get('onboarded', false)) return;
@@ -751,8 +884,8 @@
   // ------------------------------------------------------------------ boot
   async function boot() {
     applyTheme(); setUpdateText(); await purgeFinished(); render(); renderLeagueGrid();
-    setTimeout(onboarding, 1500);
-    setTimeout(() => $('#splash').classList.add('gone'), 1400);
+    setTimeout(onboarding, 3700);
+    setTimeout(() => $("#splash").classList.add("gone"), 3600);
     if (isNative && LN) {
       await ensureChannel();
       LN.addListener('localNotificationActionPerformed', a => {
@@ -771,8 +904,9 @@
     }
     if (Date.now() - S.lastRefresh > 20 * 60000 || !S.matches.length) refresh(); else scheduleAll();
     setInterval(() => { purgeFinished(); renderStats(); }, 60000);
+    setInterval(() => liveTick(), 40000); liveTick();
     // keep live scores fresh while the app is open
-    setInterval(() => { if (S.matches.some(m => m.status.state === 'in' || Math.abs(new Date(m.date) - Date.now()) < 3 * 3600000)) refresh(); }, 5 * 60000);
+    setInterval(() => { if (S.matches.some(m => Math.abs(new Date(m.date) - Date.now()) < 3 * 3600000)) refresh(); }, 15 * 60000);
   }
   if (window.matchMedia) window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applyTheme);
   boot();

@@ -1,0 +1,51 @@
+// Default broadcasters per competition (editable by the user in Settings).
+// ar  = Arabic channels (MENA)    il = channels received on Amos 4°W (Israeli pay-TV: Charlton = Sport 1-4, Sport 5, ONE)
+// These are season defaults; when FilGoal/Yallakora publish the exact channel for a match, that one is shown first.
+(function (root) {
+  const D = {
+    'eng.1': { ar: 'beIN SPORTS (الباقة المميزة)', il: 'Sport 1 / Sport 2 (Charlton)' },
+    'eng.2': { il: 'Sport 1 / Sport 3 (Charlton)' },
+    'eng.fa': { ar: 'beIN SPORTS', il: 'Sport 1 (Charlton)' },
+    'eng.league_cup': { ar: 'beIN SPORTS / ثمانية', il: 'Sport 1 (Charlton)' },
+    'esp.1': { ar: 'beIN SPORTS (الباقة المميزة)', il: 'ONE / ONE 2' },
+    'esp.copa_del_rey': { ar: 'beIN SPORTS / ثمانية', il: 'Sport 1 (Charlton)' },
+    'esp.super_cup': { ar: 'ثمانية / SSC', il: 'Sport 1 (Charlton)' },
+    'ita.1': { ar: 'beIN SPORTS', il: 'ONE 2' },
+    'ita.coppa_italia': { ar: 'MBC Action / شاهد', il: 'ONE' },
+    'ger.1': { ar: 'beIN SPORTS', il: 'Sport 1 / Sport 4 (Charlton)' },
+    'ger.dfb_pokal': { il: 'Sport 1 (Charlton)' },
+    'fra.1': { ar: 'beIN SPORTS', il: 'Sport 5' },
+    'por.1': { ar: 'beIN SPORTS', il: 'Sport 1 (Charlton)' },
+    'ned.1': { il: 'Sport 1 (Charlton)' },
+    'tur.1': { ar: 'beIN SPORTS', il: 'Sport 1 (Charlton)' },
+    'bel.1': { il: 'Sport 1 (Charlton)' },
+    'uefa.champions': { ar: 'beIN SPORTS (الباقة المميزة)', il: 'Sport 5 / 5 Plus / 5 Live' },
+    'uefa.europa': { ar: 'beIN SPORTS', il: 'Sport 1 / Sport 2 (Charlton)' },
+    'uefa.europa.conf': { ar: 'beIN SPORTS', il: 'Sport 1 / Sport 3 (Charlton)' },
+    'uefa.super_cup': { ar: 'beIN SPORTS', il: 'Sport 5' },
+    'uefa.nations': { ar: 'beIN SPORTS', il: 'Sport 5' },
+    'fifa.worldq.uefa': { il: 'Sport 5' },
+    'uefa.euro': { ar: 'beIN SPORTS', il: 'Sport 1 / Kan 11' },
+    'fifa.world': { ar: 'beIN SPORTS (أرضي/مفتوح لبعض المباريات)', il: 'Kan 11 / Sport 1' },
+    'fifa.worldq.afc': { ar: 'قنوات المنتخبات الوطنية (الأردن الرياضية، SSC، الكأس…)' },
+    'afc.asian.cup': { ar: 'beIN SPORTS / القنوات الوطنية', il: 'Sport 1 (Charlton)' },
+    'fifa.arab': { ar: 'beIN SPORTS (مفتوحة) / الكأس', },
+    'gulf.cup': { ar: 'قنوات الخليج الرياضية (الكأس، SSC، دبي الرياضية…)' },
+    'caf.nations': { ar: 'beIN SPORTS', il: 'Sport 5' },
+    'conmebol.america': { ar: 'beIN SPORTS', il: 'Sport 1 (Charlton)' },
+    'fifa.cwc': { ar: 'DAZN / قنوات مفتوحة حسب الدولة', il: 'Sport 5' },
+    'ksa.1': { ar: 'ثمانية / SSC', il: 'Sport 5' },
+    'ksa.kings.cup': { ar: 'ثمانية / SSC' },
+    'egy.1': { ar: 'ON Sport' },
+    'qat.1': { ar: 'الكأس' },
+    'uae.1': { ar: 'أبوظبي الرياضية / دبي الرياضية' },
+    'jor.1': { ar: 'الأردن الرياضية' },
+    'mar.1': { ar: 'الرياضية المغربية' },
+    'afc.champions': { ar: 'beIN SPORTS / SSC', il: 'Sport 1 (Charlton)' },
+    'caf.champions': { ar: 'beIN SPORTS / ON Sport', il: 'Sport 5' },
+    'conmebol.libertadores': { ar: 'beIN SPORTS', il: 'Sport 1 (Charlton)' },
+    'usa.1': { ar: 'Apple TV', il: 'Apple TV' },
+  };
+  const api = { DEFAULT_CHANNELS: D, defaultsFor: slug => D[slug] || {} };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MHMChannels = api;
+})(this);
