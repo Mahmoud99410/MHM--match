@@ -1,0 +1,13 @@
+{
+  "appId": "com.mhm.match",
+  "appName": "MHM Match",
+  "webDir": "www",
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_notify",
+      "iconColor": "#22c55e"
+    }
+  }
+}

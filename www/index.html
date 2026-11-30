@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#07140f">
+  <title>MHM Match — مواعيد مبارياتي</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- animated splash -->
+  <div id="splash">
+    <div class="pitch-lines"></div>
+    <div class="splash-stage">
+      <img class="splash-ball" src="img/ball.svg" alt="">
+      <div class="splash-shadow"></div>
+    </div>
+    <h1 class="splash-title">MHM Match</h1>
+    <p class="splash-sub">مواعيد مباريات فرقك المفضلة</p>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <img src="img/ball.svg" class="brand-ball" alt="">
+      <div>
+        <div class="brand-name">MHM Match</div>
+        <div class="brand-sub" id="lastUpdate">—</div>
+      </div>
+    </div>
+    <button class="icon-btn" id="btnRefresh" title="تحديث"><img src="img/ball.svg" alt=""></button>
+  </header>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main>
+    <!-- HOME -->
+    <section class="view active" id="view-home">
+      <div id="hero"></div>
+      <div class="chips" id="leagueChips"></div>
+      <div id="matchList"></div>
+    </section>
+
+    <!-- FAVOURITES -->
+    <section class="view" id="view-favs">
+      <h2 class="view-title">⭐ فرقي المفضلة</h2>
+      <p class="hint">يتم تذكيرك فقط عندما يلعب فريقان من قائمتك ضد بعضهما (يمكن تغيير ذلك من الإعدادات).</p>
+      <div class="seg" id="favSeg">
+        <button data-k="club" class="on">الأندية</button>
+        <button data-k="nat">المنتخبات</button>
+      </div>
+      <div id="favList"></div>
+    </section>
+
+    <!-- ADD / SEARCH -->
+    <section class="view" id="view-add">
+      <h2 class="view-title">🔍 أضف فرقاً للمفضلة</h2>
+      <div class="search">
+        <input id="q" type="search" placeholder="ابحث: ريال مدريد، الأردن، Barcelona…" autocomplete="off">
+        <button id="btnSearch">بحث</button>
+      </div>
+      <div id="searchResults"></div>
+      <div class="seg" id="addSeg">
+        <button data-k="club" class="on">دوريات الأندية</button>
+        <button data-k="nat">بطولات المنتخبات</button>
+      </div>
+      <div id="leagueGrid" class="league-grid"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings">
+      <h2 class="view-title">⚙️ الإعدادات</h2>
+
+      <div class="card">
+        <h3>⏰ أوقات التذكير قبل المباراة</h3>
+        <div class="chips wrap" id="offsetChips"></div>
+        <label class="row">إضافة وقت مخصص (بالدقائق):
+          <input type="number" id="customOffset" min="1" max="20160" placeholder="مثلاً 45"><button class="small" id="btnAddOffset">إضافة</button>
+        </label>
+      </div>
+
+      <div class="card">
+        <h3>🔁 تنبيهات متكررة عند بدء المباراة</h3>
+        <label class="row">عدد التكرار بعد صافرة البداية
+          <select id="repeatCount"><option>0</option><option>1</option><option>2</option><option>3</option><option>5</option><option>10</option></select>
+        </label>
+        <label class="row">كل
+          <select id="repeatEvery"><option value="1">دقيقة</option><option value="2">دقيقتين</option><option value="5">5 دقائق</option><option value="10">10 دقائق</option><option value="15">15 دقيقة</option></select>
+        </label>
+        <p class="hint">تعمل فقط إذا كان خيار «عند بدء المباراة» مفعّلاً بالأعلى.</p>
+      </div>
+
+      <div class="card">
+        <h3>🎯 أي المباريات؟</h3>
+        <label class="radio"><input type="radio" name="mode" value="both"> فقط عندما يلعب فريقان من المفضلة ضد بعضهما</label>
+        <label class="radio"><input type="radio" name="mode" value="any"> كل مباريات أي فريق من المفضلة</label>
+        <label class="row">جلب المباريات للأيام القادمة
+          <select id="horizon"><option value="14">14 يوم</option><option value="30">30 يوم</option><option value="60">60 يوم</option><option value="90">90 يوم</option></select>
+        </label>
+      </div>
+
+      <div class="card">
+        <h3>📺 قنواتي حسب البطولة</h3>
+        <p class="hint">اكتب القناة التي تشاهد عليها كل بطولة (مثلاً قناة على نايل سات أو قمر عاموس) لتظهر مع كل مباراة وفي التنبيه.</p>
+        <div id="leagueChannels"></div>
+        <div class="row">
+          <select id="lcLeague"></select>
+          <input id="lcText" placeholder="اسم القناة / القمر">
+          <button class="small" id="btnAddLC">حفظ</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>🔔 الإشعارات</h3>
+        <div id="permStatus" class="hint"></div>
+        <div class="row gap">
+          <button class="small" id="btnTestNotif">تجربة تنبيه</button>
+          <button class="small" id="btnExact">السماح بالتنبيه في الوقت الدقيق</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>🎨 المظهر</h3>
+        <div class="seg" id="themeSeg">
+          <button data-k="dark">داكن</button><button data-k="light">فاتح</button><button data-k="system">حسب الجهاز</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>💾 نسخة احتياطية</h3>
+        <div class="row gap">
+          <button class="small" id="btnExport">مشاركة المفضلة والإعدادات</button>
+          <button class="small" id="btnImport">استيراد</button>
+        </div>
+      </div>
+
+      <div class="card about">
+        <h3>ℹ️ مصادر البيانات</h3>
+        <p class="hint">المواعيد والنتائج: ESPN. القناة الناقلة والمعلق: في الجول (FilGoal) ويلاكورة، وتظهر عادة قبل المباراة بيوم أو يومين. يتم التحديث تلقائياً عند فتح التطبيق.</p>
+        <p class="hint" id="appVersion">MHM Match v1.0</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-v="home" class="on"><span>🏟️</span>المباريات</button>
+    <button data-v="favs"><span>⭐</span>المفضلة</button>
+    <button data-v="add"><span>➕</span>إضافة</button>
+    <button data-v="settings"><span>⚙️</span>الإعدادات</button>
+  </nav>
+
+  <!-- bottom sheet -->
+  <div id="sheetBg" class="sheet-bg hidden"></div>
+  <div id="sheet" class="sheet hidden"><div class="sheet-handle"></div><div id="sheetBody"></div></div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="js/names.js"></script>
+  <script src="js/leagues.js"></script>
+  <script src="js/core.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

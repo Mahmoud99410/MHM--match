@@ -1,0 +1,653 @@
+// MHM Match — main app
+(function () {
+  'use strict';
+  const C = window.MHMCore, N = window.MHMNames, L = window.MHMLeagues;
+  const Cap = window.Capacitor;
+  const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  const plugin = name => { try { return (Cap && ((Cap.Plugins && Cap.Plugins[name]) || (Cap.registerPlugin ? Cap.registerPlugin(name) : null))) || null; } catch (e) { return null; } };
+  const LN = plugin('LocalNotifications'), Http = plugin('CapacitorHttp'), AppP = plugin('App'),
+    Browser = plugin('Browser'), Share = plugin('Share'), Haptics = plugin('Haptics');
+
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/soccer';
+  const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
+  const LOCALE = 'ar-JO-u-nu-latn';
+
+  // ------------------------------------------------------------------ storage
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('mhm.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('mhm.' + k, JSON.stringify(v)); } catch (e) { } },
+  };
+  const DEFAULTS = { offsets: [1440, 60, 0], repeatCount: 3, repeatEvery: 5, mode: 'both', horizon: 60, theme: 'dark', leagueChannels: {} };
+  const S = {
+    favs: store.get('favs', []),
+    settings: Object.assign({}, DEFAULTS, store.get('settings', {})),
+    matches: store.get('matches', []),
+    tv: store.get('tv', {}),
+    muted: store.get('muted', {}),
+    lastRefresh: store.get('lastRefresh', 0),
+    leagueFilter: 'all',
+    favSeg: 'club', addSeg: 'club',
+    refreshing: false,
+  };
+  const save = () => { store.set('favs', S.favs); store.set('settings', S.settings); store.set('matches', S.matches); store.set('tv', S.tv); store.set('muted', S.muted); store.set('lastRefresh', S.lastRefresh); };
+  const favIds = () => new Set(S.favs.map(f => f.id));
+  const favById = id => S.favs.find(f => f.id === id);
+
+  // ------------------------------------------------------------------ http
+  async function http(url, asText) {
+    if (isNative && Http && Http.request) {
+      const r = await Http.request({ method: 'GET', url, headers: { 'User-Agent': UA, 'Accept-Language': 'ar,en;q=0.8' }, responseType: asText ? 'text' : 'json', connectTimeout: 15000, readTimeout: 20000 });
+      if (r.status >= 400) throw new Error('HTTP ' + r.status);
+      let d = r.data;
+      if (!asText && typeof d === 'string') d = JSON.parse(d);
+      return d;
+    }
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return asText ? r.text() : r.json();
+  }
+  async function pool(items, n, fn) {
+    const out = []; let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length) { const k = i++; try { out[k] = await fn(items[k]); } catch (e) { out[k] = null; } }
+    }));
+    return out;
+  }
+
+  // ------------------------------------------------------------------ teams search / lists
+  function teamFromSearch(c) {
+    const m = /t:(\d+)/.exec(c.uid || '');
+    if (!m) return null;
+    return { id: m[1], name: c.displayName, logo: (c.image && c.image.default) || '', sub: c.subtitle || '', league: c.defaultLeagueSlug || '', women: /women/i.test(c.subtitle || '') };
+  }
+  async function searchTeams(q) {
+    q = q.trim(); if (!q) return [];
+    const queries = N.isArabic(q) ? N.englishForArabic(q) : [q];
+    if (!queries.length) queries.push(q);
+    const res = await pool(queries.slice(0, 4), 4, qq => http(`https://site.web.api.espn.com/apis/search/v2?query=${encodeURIComponent(qq)}&limit=12&type=team&sport=soccer`));
+    const seen = new Set(), out = [];
+    for (const r of res) {
+      if (!r || !r.results) continue;
+      for (const grp of r.results) for (const c of (grp.contents || [])) {
+        if (c.sport && c.sport !== 'soccer') continue;
+        const t = teamFromSearch(c); if (!t || seen.has(t.id)) continue;
+        seen.add(t.id); out.push(t);
+      }
+    }
+    return out.sort((a, b) => (a.women - b.women));
+  }
+  const leagueTeamsCache = {};
+  async function leagueTeams(slug) {
+    if (leagueTeamsCache[slug]) return leagueTeamsCache[slug];
+    const d = await http(`${ESPN}/${slug}/teams?limit=400`);
+    const teams = (((d.sports || [])[0] || {}).leagues || [])[0];
+    const list = ((teams && teams.teams) || []).map(x => x.team).map(t => ({ id: String(t.id), name: t.displayName, logo: (t.logos && t.logos[0] && t.logos[0].href) || '', league: slug }))
+      .sort((a, b) => (N.arabicName(a.name) || a.name).localeCompare(N.arabicName(b.name) || b.name, 'ar'));
+    leagueTeamsCache[slug] = list;
+    return list;
+  }
+
+  // ------------------------------------------------------------------ fixtures
+  const ymd = d => d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0');
+  async function teamSchedule(team) {
+    const slugs = ['all'].concat((team.leagues || []).filter(Boolean));
+    const lists = await pool(Array.from(new Set(slugs)), 3, async slug => {
+      const d = await http(`${ESPN}/${slug}/teams/${team.id}/schedule?fixture=true`);
+      return (d.events || []).map(e => C.parseEspnEvent(e)).filter(Boolean);
+    });
+    return lists.filter(Boolean).flat();
+  }
+  async function scanTournaments() {
+    const kinds = new Set(S.favs.map(f => f.kind));
+    const slugs = new Set(L.LEAGUES.filter(l => l.scan && kinds.has(l.type)).map(l => l.slug));
+    for (const f of S.favs) for (const s of (f.leagues || [])) if (s) slugs.add(s);
+    const from = new Date(Date.now() - 86400000), to = new Date(Date.now() + S.settings.horizon * 86400000);
+    const lists = await pool(Array.from(slugs), 6, async slug => {
+      const d = await http(`${ESPN}/${slug}/scoreboard?dates=${ymd(from)}-${ymd(to)}&limit=500`);
+      const lg = (d.leagues && d.leagues[0]) || { slug };
+      return (d.events || []).map(e => C.parseEspnEvent(e, { slug: lg.slug || slug, name: lg.name })).filter(Boolean);
+    });
+    return lists.filter(Boolean).flat();
+  }
+
+  async function refresh(manual) {
+    if (S.refreshing) return;
+    if (!S.favs.length) { render(); if (manual) toast('أضف فرقك المفضلة أولاً ⭐'); return; }
+    S.refreshing = true; $('#btnRefresh').classList.add('spin'); setUpdateText('جاري التحديث…');
+    try {
+      const ids = favIds();
+      const per = await pool(S.favs, 4, teamSchedule);
+      const scan = (S.settings.mode === 'both' || S.favs.length > 1) ? await scanTournaments() : [];
+      const all = C.mergeMatches(per.filter(Boolean).concat([scan]));
+      const now = Date.now(), until = now + S.settings.horizon * 86400000;
+      const wanted = all.filter(m => C.isWanted(m, ids, S.settings.mode))
+        .filter(m => { const t = new Date(m.date).getTime(); return t < until && (t > now - 3 * 3600000 || m.status.state === 'in'); });
+      S.matches = wanted;
+      S.lastRefresh = Date.now();
+      save(); render();
+      await enrichTv(wanted);
+      render();
+      await scheduleAll();
+      if (manual) toast(wanted.length ? `تم التحديث ✅ — ${wanted.length} مباراة` : 'تم التحديث — لا توجد مباريات قادمة بين فرقك المفضلة حالياً');
+    } catch (e) {
+      console.error(e);
+      toast('تعذر التحديث — تأكد من الاتصال بالإنترنت');
+    } finally {
+      S.refreshing = false; $('#btnRefresh').classList.remove('spin'); setUpdateText();
+    }
+  }
+
+  // ------------------------------------------------------------------ TV channel + commentator (FilGoal / Yallakora)
+  function arNamesFor(team) {
+    const f = favById(team.id);
+    const names = [];
+    if (f && f.ar) names.push(f.ar);
+    for (const a of N.arabicNames(team.name)) if (!names.includes(a)) names.push(a);
+    return names;
+  }
+  async function tvFor(m, force) {
+    const old = S.tv[m.id];
+    if (!force && old && Date.now() - old.at < 6 * 3600000 && (old.channel || Date.now() - old.at < 2 * 3600000)) return old;
+    const homeAr = arNamesFor(m.home), awayAr = arNamesFor(m.away);
+    const res = { channel: '', commentator: '', src: '', url: '', at: Date.now() };
+    if (!homeAr.length || !awayAr.length) { res.noNames = true; S.tv[m.id] = res; return res; }
+    const p = C.partsInTz(m.date, 'Africa/Cairo');
+    const hhmm = p.hh + ':' + p.mm;
+    // 1) FilGoal (channel + commentator)
+    try {
+      const date = `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+      const list = C.parseFilgoalList(await http(`https://www.filgoal.com/matches/?date=${date}`, true));
+      const hit = C.findSourceMatch(list, homeAr, awayAr, hhmm);
+      if (hit) {
+        res.url = hit.url; res.src = 'FilGoal';
+        const info = C.parseFilgoalMatch(await http(hit.url, true));
+        res.channel = info.channel; res.commentator = info.commentator;
+      }
+    } catch (e) { console.warn('filgoal', e); }
+    // 2) Yallakora (channel) if still missing
+    if (!res.channel) {
+      try {
+        const list = C.parseYallakoraList(await http(`https://www.yallakora.com/match-center?date=${p.m}/${p.d}/${p.y}`, true));
+        const hit = C.findSourceMatch(list, homeAr, awayAr, hhmm);
+        if (hit) { res.channel = hit.channel; if (!res.url) { res.url = hit.url; res.src = 'يلاكورة'; } }
+      } catch (e) { console.warn('yallakora', e); }
+    }
+    S.tv[m.id] = res;
+    return res;
+  }
+  async function enrichTv(matches) {
+    const soon = matches.filter(m => new Date(m.date).getTime() - Date.now() < 8 * 86400000);
+    await pool(soon, 3, m => tvFor(m));
+    // drop stale entries
+    const keep = new Set(S.matches.map(m => m.id));
+    for (const k of Object.keys(S.tv)) if (!keep.has(k)) delete S.tv[k];
+    save();
+  }
+
+  // ------------------------------------------------------------------ notifications
+  async function ensureChannel() {
+    if (!isNative || !LN) return;
+    try {
+      await LN.createChannel({ id: 'matches', name: 'تذكير المباريات', description: 'تنبيهات قبل وعند بدء مباريات فرقك المفضلة', importance: 5, visibility: 1, vibration: true, lights: true, lightColor: '#22c55e' });
+    } catch (e) { }
+  }
+  async function checkPerms() {
+    if (!isNative || !LN) { $('#permStatus').textContent = 'التنبيهات تعمل داخل تطبيق الأندرويد فقط.'; return; }
+    try {
+      let p = await LN.checkPermissions();
+      if (p.display !== 'granted') p = await LN.requestPermissions();
+      let exact = 'granted';
+      try { const e = await LN.checkExactNotificationSetting(); exact = e.exact_alarm; } catch (e) { }
+      const ok = p.display === 'granted';
+      $('#permStatus').innerHTML = (ok ? '✅ الإشعارات مسموحة' : '❌ الإشعارات غير مسموحة — فعّلها من إعدادات الهاتف') + '<br>' +
+        (exact === 'granted' ? '✅ التنبيه في الوقت الدقيق مفعّل' : '⚠️ التنبيه في الوقت الدقيق غير مفعّل — قد يتأخر التنبيه بضع دقائق');
+      $('#btnExact').classList.toggle('hidden', exact === 'granted');
+      showBanner(!ok ? 'الإشعارات مغلقة، لن تصلك التذكيرات.' : exact !== 'granted' ? 'فعّل «المنبهات والتذكيرات» ليصلك التنبيه في وقته بالضبط.' : '', exact !== 'granted' && ok);
+    } catch (e) { console.warn(e); }
+  }
+  function showBanner(text, exactBtn) {
+    const b = $('#banner');
+    if (!text) { b.classList.add('hidden'); return; }
+    b.innerHTML = esc(text) + (exactBtn ? ' <button class="small" id="bnExact">تفعيل</button>' : '');
+    b.classList.remove('hidden');
+    const x = $('#bnExact'); if (x) x.onclick = openExact;
+  }
+  async function openExact() { try { await LN.changeExactNotificationSetting(); } catch (e) { } setTimeout(checkPerms, 1500); }
+
+  function teamAr(t) { const f = favById(t.id); return (f && f.ar) || N.arabicName(t.name) || t.name; }
+  function leagueName(m) { return L.leagueAr(m.league.slug, m.league.name); }
+  function tvLine(m) {
+    const tv = S.tv[m.id] || {};
+    const mine = S.settings.leagueChannels[m.league.slug];
+    const parts = [];
+    if (tv.channel) parts.push('📺 ' + tv.channel);
+    if (tv.commentator) parts.push('🎙️ ' + tv.commentator);
+    if (mine) parts.push('📡 ' + mine);
+    return parts.join('  •  ');
+  }
+  async function scheduleAll() {
+    if (!isNative || !LN) return;
+    try {
+      const pend = await LN.getPending();
+      if (pend.notifications && pend.notifications.length) await LN.cancel({ notifications: pend.notifications.map(n => ({ id: n.id })) });
+      const list = [];
+      for (const m of S.matches) {
+        if (S.muted[m.id] || m.status.state !== 'pre') continue;
+        const title0 = `${teamAr(m.home)} × ${teamAr(m.away)}`;
+        const tl = tvLine(m);
+        const time = fmtTime(m.date);
+        for (const r of C.reminderPlan(m, S.settings)) {
+          const when = r.kind === 'before' ? `تبدأ ${C.offsetLabel(r.off)} (الساعة ${time})` : r.kind === 'start' ? 'انطلقت المباراة الآن! ⚽' : `المباراة جارية — ${C.offsetLabel(r.off)}`;
+          list.push({
+            id: C.notifId(m.id, r.off), channelId: 'matches', smallIcon: 'ic_stat_notify', iconColor: '#22c55e',
+            title: (r.kind === 'before' ? '⏰ ' : '⚽ ') + title0,
+            body: when + (tl ? '\n' + tl : ''),
+            largeBody: `${when}\n🏆 ${leagueName(m)}\n🗓️ ${fmtDate(m.date)} — ${time}${tl ? '\n' + tl : ''}`,
+            summaryText: leagueName(m),
+            schedule: { at: new Date(r.at), allowWhileIdle: true },
+            extra: { matchId: m.id },
+          });
+        }
+      }
+      list.sort((a, b) => a.schedule.at - b.schedule.at);
+      const capped = list.slice(0, 400);
+      for (let i = 0; i < capped.length; i += 50) await LN.schedule({ notifications: capped.slice(i, i + 50) });
+    } catch (e) { console.warn('schedule', e); }
+  }
+
+  // ------------------------------------------------------------------ formatting
+  const fmtTime = iso => new Date(iso).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' });
+  const fmtDate = iso => new Date(iso).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const fmtDay = iso => new Date(iso).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' });
+  function daysTag(iso) {
+    const d = C.daysLeft(iso);
+    if (d <= 0) return 'اليوم'; if (d === 1) return 'غداً'; if (d === 2) return 'بعد يومين';
+    return `باقي ${d} ${d <= 10 ? 'أيام' : 'يوماً'}`;
+  }
+  function setUpdateText(t) {
+    $('#lastUpdate').textContent = t || (S.lastRefresh ? 'آخر تحديث: ' + new Date(S.lastRefresh).toLocaleString(LOCALE, { hour: 'numeric', minute: '2-digit', day: 'numeric', month: 'short' }) : 'لم يتم التحديث بعد');
+  }
+
+  // ------------------------------------------------------------------ rendering: home
+  let clockTimer = null;
+  function render() { renderHome(); renderFavs(); }
+  function renderHome() {
+    const ms = S.matches.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
+    const leagues = Array.from(new Set(ms.map(m => m.league.slug)));
+    if (S.leagueFilter !== 'all' && !leagues.includes(S.leagueFilter)) S.leagueFilter = 'all';
+    $('#leagueChips').innerHTML = ms.length > 1 && leagues.length > 1 ? [`<button class="chip ${S.leagueFilter === 'all' ? 'on' : ''}" data-l="all">الكل (${ms.length})</button>`]
+      .concat(leagues.map(l => `<button class="chip ${S.leagueFilter === l ? 'on' : ''}" data-l="${esc(l)}">${esc(L.leagueAr(l, (ms.find(m => m.league.slug === l) || {}).league.name))}</button>`)).join('') : '';
+    const shown = ms.filter(m => S.leagueFilter === 'all' || m.league.slug === S.leagueFilter);
+
+    if (!S.favs.length || S.favs.length < 2 && S.settings.mode === 'both') {
+      $('#hero').innerHTML = '';
+      $('#matchList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>${S.favs.length ? 'أضف فريقاً آخر على الأقل' : 'ابدأ بإضافة فرقك المفضلة'}</h3>
+        <p>يذكّرك التطبيق عندما يلعب فريقان من مفضلتك ضد بعض — مثل الأردن والسعودية، أو ريال مدريد وبرشلونة.</p>
+        <button class="btn" data-go="add">➕ إضافة فرق ومنتخبات</button></div>`;
+      return;
+    }
+    const next = ms.find(m => m.status.state !== 'post');
+    $('#hero').innerHTML = next ? heroHtml(next) : '';
+    if (!shown.length) {
+      $('#matchList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>لا توجد مباريات قادمة بين فرقك المفضلة</h3>
+        <p>خلال الـ ${S.settings.horizon} يوماً القادمة. سنضيفها تلقائياً بمجرد الإعلان عنها.</p><button class="btn ghost" id="emptyRefresh">🔄 تحديث الآن</button></div>`;
+      const b = $('#emptyRefresh'); if (b) b.onclick = () => refresh(true);
+    } else {
+      let html = '', lastDay = '';
+      shown.forEach((m, i) => {
+        const day = fmtDay(m.date);
+        if (day !== lastDay) { html += `<div class="day-h">${esc(day)}</div>`; lastDay = day; }
+        html += cardHtml(m, i);
+      });
+      $('#matchList').innerHTML = html;
+    }
+    startClock(next);
+  }
+  function heroHtml(m) {
+    const live = m.status.state === 'in';
+    const tv = S.tv[m.id] || {}, mine = S.settings.leagueChannels[m.league.slug];
+    return `<div class="hero" data-m="${esc(m.id)}">
+      <div class="hero-top"><span>🏆 ${esc(leagueName(m))}</span><span>${live ? '<span class="pill live">مباشر ' + esc(m.status.clock) + '</span>' : 'المباراة القادمة'}</span></div>
+      <div class="hero-teams">
+        <div class="hero-team"><img src="${esc(m.home.logo)}" alt="" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.home))}</div></div>
+        <div class="vs">${live ? esc(m.home.score) + ' - ' + esc(m.away.score) : 'VS'}</div>
+        <div class="hero-team"><img src="${esc(m.away.logo)}" alt="" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.away))}</div></div>
+      </div>
+      ${live ? '' : `<div class="clock" id="clock"><div><b id="cd-d">0</b><small>يوم</small></div><div><b id="cd-h">0</b><small>ساعة</small></div><div><b id="cd-m">0</b><small>دقيقة</small></div><div><b id="cd-s">0</b><small>ثانية</small></div></div>`}
+      <div class="hero-meta"><span class="pill">🗓️ ${esc(fmtDate(m.date))}</span><span class="pill">🕒 ${esc(fmtTime(m.date))}</span>
+        ${tv.channel ? `<span class="pill">📺 ${esc(tv.channel)}</span>` : ''}${tv.commentator ? `<span class="pill">🎙️ ${esc(tv.commentator)}</span>` : ''}${mine ? `<span class="pill">📡 ${esc(mine)}</span>` : ''}</div>
+    </div>`;
+  }
+  function cardHtml(m, i) {
+    const tv = S.tv[m.id] || {}, mine = S.settings.leagueChannels[m.league.slug];
+    const live = m.status.state === 'in', post = m.status.state === 'post';
+    const mid = live || post ? `<b class="score">${esc(m.home.score)} - ${esc(m.away.score)}</b><span>${live ? 'مباشر ' + esc(m.status.clock) : 'انتهت'}</span>`
+      : `<b>${esc(fmtTime(m.date))}</b><span>${esc(m.stage && m.stage !== m.league.name ? m.stage : '')}</span>`;
+    return `<div class="mcard ${S.muted[m.id] ? 'muted' : ''}" data-m="${esc(m.id)}" style="animation-delay:${Math.min(i, 10) * 50}ms">
+      <button class="bell" data-bell="${esc(m.id)}" title="التذكير">${S.muted[m.id] ? '🔕' : '🔔'}</button>
+      <div class="m-league"><span>🏆 ${esc(leagueName(m))}</span></div>
+      <div class="m-row">
+        <div class="m-team"><img src="${esc(m.home.logo)}" alt="" loading="lazy" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.home))}</div></div>
+        <div class="m-mid">${mid}</div>
+        <div class="m-team"><img src="${esc(m.away.logo)}" alt="" loading="lazy" onerror="this.src='img/ball.svg'"><div>${esc(teamAr(m.away))}</div></div>
+      </div>
+      <div class="m-foot">
+        ${live ? '<span class="tag live">🔴 مباشر</span>' : post ? '' : `<span class="tag days">⏳ ${esc(daysTag(m.date))}</span>`}
+        ${tv.channel ? `<span class="tag tv">📺 ${esc(tv.channel)}</span>` : ''}
+        ${tv.commentator ? `<span class="tag">🎙️ ${esc(tv.commentator)}</span>` : ''}
+        ${mine ? `<span class="tag">📡 ${esc(mine)}</span>` : ''}
+        ${!tv.channel && !mine && !post ? '<span class="tag">📺 القناة تُعلن قبل المباراة</span>' : ''}
+      </div>
+    </div>`;
+  }
+  function startClock(m) {
+    clearInterval(clockTimer);
+    if (!m || m.status.state !== 'pre') return;
+    const tick = () => {
+      const ms = new Date(m.date).getTime() - Date.now();
+      if (!$('#cd-d')) return clearInterval(clockTimer);
+      if (ms <= 0) { clearInterval(clockTimer); setTimeout(() => refresh(), 60000); return; }
+      const s = Math.floor(ms / 1000);
+      $('#cd-d').textContent = Math.floor(s / 86400);
+      $('#cd-h').textContent = String(Math.floor(s % 86400 / 3600)).padStart(2, '0');
+      $('#cd-m').textContent = String(Math.floor(s % 3600 / 60)).padStart(2, '0');
+      $('#cd-s').textContent = String(s % 60).padStart(2, '0');
+    };
+    tick(); clockTimer = setInterval(tick, 1000);
+  }
+
+  // ------------------------------------------------------------------ match details sheet
+  function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); $('#sheetBg').classList.remove('hidden'); }
+  function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBg').classList.add('hidden'); }
+  function detailHtml(m) {
+    const tv = S.tv[m.id] || {}, mine = S.settings.leagueChannels[m.league.slug];
+    const ms = new Date(m.date).getTime() - Date.now();
+    const plan = C.reminderPlan(m, S.settings).filter(r => r.kind !== 'repeat');
+    const item = (ic, label, val) => `<div class="d-item"><span class="ic">${ic}</span><div><small>${label}</small><b>${val}</b></div></div>`;
+    return `<div class="d-teams">
+        <div><img src="${esc(m.home.logo)}" alt="" onerror="this.src='img/ball.svg'"><b>${esc(teamAr(m.home))}</b></div>
+        <div class="vs">${m.status.state === 'pre' ? 'VS' : esc(m.home.score) + ' - ' + esc(m.away.score)}</div>
+        <div><img src="${esc(m.away.logo)}" alt="" onerror="this.src='img/ball.svg'"><b>${esc(teamAr(m.away))}</b></div>
+      </div>
+      <div class="d-grid">
+        ${item('🏆', 'البطولة', esc(leagueName(m)) + (m.stage ? ' — ' + esc(m.stage) : ''))}
+        ${item('🗓️', 'اليوم والتاريخ', esc(fmtDate(m.date)))}
+        ${item('🕒', 'الساعة (بتوقيت جهازك)', esc(fmtTime(m.date)) + (m.timeValid ? '' : ' (الموعد غير نهائي)'))}
+        ${m.status.state === 'pre' ? item('⏳', 'المتبقي', esc(C.countdownAr(ms))) : item('📊', 'الحالة', m.status.state === 'in' ? 'مباشر ' + esc(m.status.clock) : 'انتهت')}
+        ${item('📺', 'القناة الناقلة (عربية)', tv.channel ? esc(tv.channel) : '<span class="hint">لم تُعلن بعد</span>')}
+        ${item('🎙️', 'المعلق', tv.commentator ? esc(tv.commentator) : '<span class="hint">لم يُعلن بعد</span>')}
+        ${mine ? item('📡', 'قناتي لهذه البطولة', esc(mine)) : ''}
+        ${m.broadcasts.length ? item('🌍', 'قنوات عالمية', esc(m.broadcasts.join('، '))) : ''}
+        ${m.venue ? item('🏟️', 'الملعب', esc(m.venue)) : ''}
+        ${plan.length && !S.muted[m.id] ? item('🔔', 'التذكيرات', plan.map(r => r.off === 0 ? 'عند البداية' : 'قبل ' + esc(C.durationAr(r.off))).join('، ')) : item('🔕', 'التذكيرات', S.muted[m.id] ? 'متوقفة لهذه المباراة' : 'لا يوجد')}
+        ${tv.noNames ? `<p class="hint">لمعرفة القناة والمعلق تلقائياً اكتب الاسم العربي للفريق من صفحة «المفضلة» (زر ✏️).</p>` : ''}
+        ${tv.src ? `<p class="hint">المصدر: ${esc(tv.src)} — آخر فحص ${esc(new Date(tv.at).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }))}</p>` : ''}
+      </div>
+      <div class="d-actions">
+        <button class="btn" data-act="tv" data-id="${esc(m.id)}">🔄 تحديث القناة والمعلق</button>
+        <button class="btn ghost" data-act="mute" data-id="${esc(m.id)}">${S.muted[m.id] ? '🔔 تشغيل التذكير' : '🔕 إيقاف التذكير'}</button>
+        ${tv.url ? `<button class="btn ghost" data-act="open" data-url="${esc(tv.url)}">🔗 صفحة المباراة</button>` : ''}
+        <button class="btn ghost" data-act="lstv" data-q="${esc(m.home.name + ' vs ' + m.away.name)}">🛰️ قنوات كل الدول</button>
+        <button class="btn ghost" data-act="share" data-id="${esc(m.id)}">📤 مشاركة</button>
+      </div>`;
+  }
+  function showMatch(id) {
+    const m = S.matches.find(x => x.id === id); if (!m) return;
+    openSheet(detailHtml(m));
+  }
+  async function sheetAction(btn) {
+    const act = btn.dataset.act;
+    if (act === 'tv') {
+      const m = S.matches.find(x => x.id === btn.dataset.id); if (!m) return;
+      btn.innerHTML = '<span class="loading-dots">جاري البحث</span>';
+      await tvFor(m, true); save(); render(); showMatch(m.id); scheduleAll();
+      const tv = S.tv[m.id];
+      toast(tv.channel || tv.commentator ? 'تم ✅' : 'لم تُعلن القناة بعد — جرّب قبل المباراة بيوم');
+    } else if (act === 'mute') {
+      toggleMute(btn.dataset.id); showMatch(btn.dataset.id);
+    } else if (act === 'open') {
+      openUrl(btn.dataset.url);
+    } else if (act === 'lstv') {
+      openUrl('https://www.livesoccertv.com/search/?q=' + encodeURIComponent(btn.dataset.q));
+    } else if (act === 'share') {
+      const m = S.matches.find(x => x.id === btn.dataset.id); if (!m) return;
+      const tv = S.tv[m.id] || {};
+      const text = `⚽ ${teamAr(m.home)} × ${teamAr(m.away)}\n🏆 ${leagueName(m)}\n🗓️ ${fmtDate(m.date)}\n🕒 ${fmtTime(m.date)}` +
+        (tv.channel ? `\n📺 ${tv.channel}` : '') + (tv.commentator ? `\n🎙️ ${tv.commentator}` : '') + `\n\n— MHM Match`;
+      try { if (Share) await Share.share({ title: 'موعد مباراة', text }); else await navigator.clipboard.writeText(text); } catch (e) { }
+    }
+  }
+  async function openUrl(url) { try { if (Browser) await Browser.open({ url }); else window.open(url, '_blank'); } catch (e) { window.open(url, '_blank'); } }
+  function toggleMute(id) {
+    if (S.muted[id]) delete S.muted[id]; else S.muted[id] = true;
+    save(); renderHome(); scheduleAll();
+    toast(S.muted[id] ? '🔕 تم إيقاف التذكير لهذه المباراة' : '🔔 تم تشغيل التذكير');
+  }
+
+  // ------------------------------------------------------------------ favourites
+  function isNat(t) { return /countries/.test(t.logo || '') || L.LEAGUES.some(l => l.type === 'nat' && l.slug === t.league); }
+  function addFav(t, btn) {
+    if (favById(t.id)) return removeFav(t.id, btn);
+    S.favs.push({ id: t.id, name: t.name, ar: N.arabicName(t.name), logo: t.logo, kind: isNat(t) ? 'nat' : 'club', leagues: t.league ? [t.league] : [] });
+    save(); celebrate(btn); haptic();
+    toast(`⭐ أضيف ${N.arabicName(t.name) || t.name}`);
+    renderFavs(); scheduleRefreshSoon();
+  }
+  function removeFav(id, btn) {
+    S.favs = S.favs.filter(f => f.id !== id); save();
+    if (btn) { btn.classList.remove('on'); btn.textContent = '☆'; }
+    renderFavs(); scheduleRefreshSoon();
+  }
+  let refreshSoonT = null;
+  function scheduleRefreshSoon() { clearTimeout(refreshSoonT); refreshSoonT = setTimeout(() => refresh(), 1500); }
+  function renderFavs() {
+    const list = S.favs.filter(f => f.kind === S.favSeg);
+    document.querySelectorAll('#favSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === S.favSeg));
+    if (!list.length) {
+      $('#favList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>لا يوجد ${S.favSeg === 'club' ? 'أندية' : 'منتخبات'} في المفضلة</h3><button class="btn" data-go="add">➕ إضافة</button></div>`;
+      return;
+    }
+    $('#favList').innerHTML = list.map((f, i) => `<div class="team-row" style="animation-delay:${i * 40}ms">
+      <img src="${esc(f.logo)}" alt="" onerror="this.src='img/ball.svg'">
+      <div class="tn"><b>${esc(f.ar || f.name)}</b><small>${esc(f.name)}${f.leagues && f.leagues[0] ? ' • ' + esc(L.leagueAr(f.leagues[0])) : ''}</small></div>
+      <button class="small" data-edit="${esc(f.id)}" title="الاسم العربي">✏️</button>
+      <button class="small" data-fix="${esc(f.id)}" title="مباريات الفريق">📅</button>
+      <button class="star on" data-unfav="${esc(f.id)}">★</button></div>`).join('');
+  }
+  async function teamFixtures(id) {
+    const f = favById(id); if (!f) return;
+    openSheet(`<h3>📅 مباريات ${esc(f.ar || f.name)} القادمة</h3><p class="loading-dots hint">جاري التحميل</p>`);
+    try {
+      const ms = C.mergeMatches([await teamSchedule(f)]).filter(m => new Date(m.date).getTime() > Date.now() - 3 * 3600000).slice(0, 20);
+      const ids = favIds();
+      $('#sheetBody').innerHTML = `<h3>📅 مباريات ${esc(f.ar || f.name)} القادمة</h3>` + (ms.length ? ms.map(m => {
+        const other = m.home.id === id ? m.away : m.home; const both = ids.has(other.id);
+        return `<div class="team-row"><img src="${esc(other.logo)}" alt="" onerror="this.src='img/ball.svg'"><div class="tn"><b>${both ? '⭐ ' : ''}ضد ${esc(teamAr(other))}</b>
+          <small>${esc(fmtDay(m.date))} — ${esc(fmtTime(m.date))} • ${esc(leagueName(m))}</small></div><span class="tag days">${esc(daysTag(m.date))}</span></div>`;
+      }).join('') + '<p class="hint">⭐ = الخصم من مفضلتك (سيصلك تذكير لها).</p>' : '<p class="hint">لا توجد مباريات معلنة حالياً.</p>');
+    } catch (e) { $('#sheetBody').innerHTML = '<p class="hint">تعذر التحميل — تحقق من الإنترنت.</p>'; }
+  }
+  function editArabic(id) {
+    const f = favById(id); if (!f) return;
+    openSheet(`<h3>✏️ الاسم العربي لـ ${esc(f.name)}</h3>
+      <p class="hint">يُستخدم لعرض الاسم ولمطابقة المباراة في مواقع «في الجول» و«يلاكورة» لمعرفة القناة والمعلق. اكتبه كما يُكتب في هذه المواقع.</p>
+      <div class="search"><input id="arName" value="${esc(f.ar || '')}" placeholder="مثلاً: الفيصلي"><button id="arSave">حفظ</button></div>`);
+    $('#arSave').onclick = () => {
+      f.ar = $('#arName').value.trim(); save(); closeSheet(); render();
+      for (const m of S.matches) if (m.home.id === id || m.away.id === id) delete S.tv[m.id];
+      enrichTv(S.matches).then(() => { render(); scheduleAll(); });
+    };
+  }
+
+  // ------------------------------------------------------------------ add / search view
+  function teamRowHtml(t, i) {
+    const on = !!favById(t.id);
+    return `<div class="team-row" style="animation-delay:${Math.min(i, 15) * 30}ms"><img src="${esc(t.logo)}" alt="" loading="lazy" onerror="this.src='img/ball.svg'">
+      <div class="tn"><b>${esc(N.arabicName(t.name) || t.name)}</b><small>${esc(t.name)}${t.sub ? ' • ' + esc(t.sub) : ''}</small></div>
+      <button class="star ${on ? 'on' : ''}" data-fav='${esc(JSON.stringify({ id: t.id, name: t.name, logo: t.logo, league: t.league }))}'>${on ? '★' : '☆'}</button></div>`;
+  }
+  async function doSearch() {
+    const q = $('#q').value;
+    if (!q.trim()) { $('#searchResults').innerHTML = ''; return; }
+    $('#searchResults').innerHTML = '<p class="hint loading-dots">جاري البحث</p>';
+    try {
+      const r = await searchTeams(q);
+      $('#searchResults').innerHTML = r.length ? r.map(teamRowHtml).join('') : `<p class="hint">لا نتائج. جرّب الاسم بالإنجليزية (مثلاً: Al Faisaly) أو تصفّح الدوري بالأسفل.</p>`;
+    } catch (e) { $('#searchResults').innerHTML = '<p class="hint">تعذر البحث — تحقق من الإنترنت.</p>'; }
+  }
+  function renderLeagueGrid() {
+    document.querySelectorAll('#addSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === S.addSeg));
+    $('#leagueGrid').innerHTML = L.LEAGUES.filter(l => l.type === S.addSeg).map((l, i) =>
+      `<button class="league-tile" data-league="${esc(l.slug)}" style="animation-delay:${i * 25}ms"><span>${l.type === 'nat' ? '🌍' : '🏆'}</span>${esc(l.ar)}</button>`).join('');
+  }
+  async function openLeague(slug) {
+    const ar = L.leagueAr(slug);
+    openSheet(`<h3>🏆 ${esc(ar)}</h3><p class="hint loading-dots">جاري تحميل الفرق</p>`);
+    try {
+      const teams = await leagueTeams(slug);
+      $('#sheetBody').innerHTML = `<h3>🏆 ${esc(ar)}</h3><p class="hint">اضغط ☆ لإضافة الفريق للمفضلة.</p>` +
+        (teams.length ? teams.map(teamRowHtml).join('') : '<p class="hint">لا توجد قائمة فرق لهذه البطولة حالياً — استخدم البحث بالأعلى.</p>');
+    } catch (e) { $('#sheetBody').innerHTML = `<h3>🏆 ${esc(ar)}</h3><p class="hint">هذه البطولة غير متاحة حالياً — استخدم البحث بالأعلى.</p>`; }
+  }
+
+  // ------------------------------------------------------------------ settings view
+  const OFFSETS = [[10080, 'قبل أسبوع'], [2880, 'قبل يومين'], [1440, 'قبل يوم'], [720, 'قبل 12 ساعة'], [180, 'قبل 3 ساعات'], [120, 'قبل ساعتين'], [60, 'قبل ساعة'], [30, 'قبل 30 دقيقة'], [15, 'قبل 15 دقيقة'], [0, 'عند بدء المباراة']];
+  function renderSettings() {
+    const st = S.settings;
+    const known = OFFSETS.map(o => o[0]);
+    const extra = st.offsets.filter(o => !known.includes(o)).map(o => [o, 'قبل ' + C.durationAr(o)]);
+    $('#offsetChips').innerHTML = OFFSETS.concat(extra).map(([v, t]) => `<button class="chip ${st.offsets.includes(v) ? 'on' : ''}" data-off="${v}">${t}</button>`).join('');
+    $('#repeatCount').value = String(st.repeatCount);
+    $('#repeatEvery').value = String(st.repeatEvery);
+    $('#horizon').value = String(st.horizon);
+    document.querySelectorAll('input[name=mode]').forEach(r => { r.checked = r.value === st.mode; });
+    document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === st.theme));
+    $('#lcLeague').innerHTML = L.LEAGUES.map(l => `<option value="${esc(l.slug)}">${esc(l.ar)}</option>`).join('');
+    const lc = Object.entries(st.leagueChannels);
+    $('#leagueChannels').innerHTML = lc.length ? lc.map(([k, v]) => `<div class="lc"><span>🏆 ${esc(L.leagueAr(k))}: <b>${esc(v)}</b></span><button class="small" data-dellc="${esc(k)}">✕</button></div>`).join('') : '';
+  }
+  function settingsChanged(resched) { save(); renderSettings(); if (resched) scheduleAll(); }
+  function applyTheme() {
+    const t = S.settings.theme;
+    const light = t === 'light' || (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
+    document.body.classList.toggle('light', light);
+  }
+
+  // ------------------------------------------------------------------ misc ui
+  let toastT = null;
+  function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), 2600); }
+  function haptic() { try { Haptics && Haptics.impact({ style: 'MEDIUM' }); } catch (e) { } }
+  function celebrate(btn) {
+    if (btn) { btn.classList.add('on', 'pop'); btn.textContent = '★'; setTimeout(() => btn.classList.remove('pop'), 500); }
+    const colors = ['#22c55e', '#facc15', '#ffffff', '#3b82f6', '#ef4444'];
+    for (let i = 0; i < 24; i++) {
+      const c = document.createElement('div'); c.className = 'confetti';
+      c.style.background = colors[i % colors.length];
+      c.style.setProperty('--x', (Math.random() * 300 - 150) + 'px'); c.style.setProperty('--y', (Math.random() * -260 - 40) + 'px');
+      document.body.appendChild(c); setTimeout(() => c.remove(), 1100);
+    }
+  }
+  function go(v) {
+    document.querySelectorAll('.view').forEach(x => x.classList.toggle('active', x.id === 'view-' + v));
+    document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    if (v === 'settings') { renderSettings(); checkPerms(); }
+    if (v === 'add') renderLeagueGrid();
+    if (v === 'favs') renderFavs();
+    window.scrollTo(0, 0);
+  }
+
+  // ------------------------------------------------------------------ events
+  document.addEventListener('click', async e => {
+    const el = e.target.closest('button, .mcard, .hero, [data-go]');
+    if (!el) return;
+    const d = el.dataset;
+    if (d.v) return go(d.v);
+    if (d.go) { closeSheet(); return go(d.go); }
+    if (d.bell) { e.stopPropagation(); return toggleMute(d.bell); }
+    if (d.l) { S.leagueFilter = d.l; return renderHome(); }
+    if (d.fav) { const t = JSON.parse(d.fav); return addFav(t, el); }
+    if (d.unfav) return removeFav(d.unfav);
+    if (d.edit) return editArabic(d.edit);
+    if (d.fix) return teamFixtures(d.fix);
+    if (d.league) return openLeague(d.league);
+    if (d.act) return sheetAction(el);
+    if (d.off != null && el.classList.contains('chip')) {
+      const v = +d.off, o = S.settings.offsets;
+      S.settings.offsets = o.includes(v) ? o.filter(x => x !== v) : o.concat(v);
+      return settingsChanged(true);
+    }
+    if (d.dellc) { delete S.settings.leagueChannels[d.dellc]; return settingsChanged(true); }
+    if (el.closest('#favSeg') && d.k) { S.favSeg = d.k; return renderFavs(); }
+    if (el.closest('#addSeg') && d.k) { S.addSeg = d.k; return renderLeagueGrid(); }
+    if (el.closest('#themeSeg') && d.k) { S.settings.theme = d.k; applyTheme(); return settingsChanged(false); }
+    if (d.m) return showMatch(d.m);
+  });
+  $('#sheetBg').onclick = closeSheet;
+  $('#btnRefresh').onclick = () => refresh(true);
+  $('#btnSearch').onclick = doSearch;
+  $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+  let qT = null; $('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(doSearch, 600); });
+  $('#repeatCount').onchange = e => { S.settings.repeatCount = +e.target.value; settingsChanged(true); };
+  $('#repeatEvery').onchange = e => { S.settings.repeatEvery = +e.target.value; settingsChanged(true); };
+  $('#horizon').onchange = e => { S.settings.horizon = +e.target.value; settingsChanged(false); refresh(); };
+  document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => { S.settings.mode = r.value; settingsChanged(false); refresh(); });
+  $('#btnAddOffset').onclick = () => {
+    const v = parseInt($('#customOffset').value, 10);
+    if (v > 0 && !S.settings.offsets.includes(v)) { S.settings.offsets.push(v); $('#customOffset').value = ''; settingsChanged(true); }
+  };
+  $('#btnAddLC').onclick = () => {
+    const t = $('#lcText').value.trim(); if (!t) return;
+    S.settings.leagueChannels[$('#lcLeague').value] = t; $('#lcText').value = ''; settingsChanged(true); render();
+  };
+  $('#btnExact').onclick = openExact;
+  $('#btnTestNotif').onclick = async () => {
+    if (!isNative || !LN) return toast('التجربة تعمل على الهاتف فقط');
+    await ensureChannel();
+    await LN.schedule({ notifications: [{ id: 999001, channelId: 'matches', smallIcon: 'ic_stat_notify', title: '⏰ تجربة تذكير — MHM Match', body: 'هكذا سيصلك تنبيه المباراة ⚽\n📺 القناة  •  🎙️ المعلق', schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true } }] });
+    toast('سيصلك تنبيه تجريبي بعد 5 ثوانٍ');
+  };
+  $('#btnExport').onclick = async () => {
+    const data = JSON.stringify({ app: 'mhm-match', v: 1, favs: S.favs, settings: S.settings });
+    try { if (Share) await Share.share({ title: 'MHM Match backup', text: data }); else { await navigator.clipboard.writeText(data); toast('تم النسخ'); } } catch (e) { }
+  };
+  $('#btnImport').onclick = () => {
+    openSheet(`<h3>استيراد نسخة احتياطية</h3><p class="hint">الصق النص الذي شاركته سابقاً:</p><textarea id="impTxt" style="width:100%;height:140px;border-radius:12px;background:var(--card);color:var(--txt);border:1px solid var(--line)"></textarea><button class="btn" id="impGo">استيراد</button>`);
+    $('#impGo').onclick = () => {
+      try {
+        const d = JSON.parse($('#impTxt').value);
+        if (!Array.isArray(d.favs)) throw 0;
+        S.favs = d.favs; S.settings = Object.assign({}, DEFAULTS, d.settings || {}); save();
+        closeSheet(); applyTheme(); renderSettings(); render(); refresh(true);
+      } catch (e) { toast('النص غير صالح'); }
+    };
+  };
+
+  // ------------------------------------------------------------------ boot
+  async function boot() {
+    applyTheme(); setUpdateText(); render(); renderLeagueGrid();
+    setTimeout(() => $('#splash').classList.add('gone'), 1400);
+    if (isNative && LN) {
+      await ensureChannel();
+      LN.addListener('localNotificationActionPerformed', a => {
+        const id = a && a.notification && a.notification.extra && a.notification.extra.matchId;
+        if (id) { go('home'); setTimeout(() => showMatch(id), 300); }
+      });
+      checkPerms();
+    }
+    if (AppP) {
+      AppP.addListener('appStateChange', s => { if (s.isActive && Date.now() - S.lastRefresh > 30 * 60000) refresh(); });
+      AppP.addListener('backButton', () => {
+        if (!$('#sheet').classList.contains('hidden')) closeSheet();
+        else if (!$('#view-home').classList.contains('active')) go('home');
+        else AppP.exitApp();
+      });
+    }
+    if (Date.now() - S.lastRefresh > 20 * 60000 || !S.matches.length) refresh(); else scheduleAll();
+    // keep live scores fresh while the app is open
+    setInterval(() => { if (S.matches.some(m => m.status.state === 'in' || Math.abs(new Date(m.date) - Date.now()) < 3 * 3600000)) refresh(); }, 5 * 60000);
+  }
+  if (window.matchMedia) window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applyTheme);
+  boot();
+})();
