@@ -409,3 +409,13 @@ body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .hero-xs .logo { width: 26px !important; height: 26px !important; animation: none !important; flex: none; }
 .hx-mid { flex: none; font-size: 15px; color: var(--accent2); }
 .hx-when { position: relative; z-index: 1; font-size: 11.5px; opacity: .9; margin-top: 5px; text-align: center; }
+
+/* v1.4.1 — nothing hidden behind the floating tab bar */
+body { padding-bottom: 0; }
+main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+.sheet { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+.tabbar button { padding: 7px 0; font-size: 11.5px; }
+.tabbar button span { font-size: 19px; }
+/* tidier favourite rows: league on one line */
+.team-row .tn small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-row { padding: 8px 10px; }
