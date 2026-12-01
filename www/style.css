@@ -419,3 +419,41 @@ main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
 /* tidier favourite rows: league on one line */
 .team-row .tn small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team-row { padding: 8px 10px; }
+
+/* v1.4.2 — compact header, greeting, stats and favourites */
+.topbar { padding: calc(6px + env(safe-area-inset-top)) 12px 6px; }
+.brand { gap: 8px; }
+.brand-ball { width: 28px; }
+.brand-name { font-size: 15px; }
+.brand-sub { font-size: 10px; }
+.icon-btn { width: 34px; height: 34px; border-radius: 11px; font-size: 15px; }
+.icon-btn img { width: 18px; }
+
+.greet { flex-direction: row; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 2px 6px; }
+.greet b { font-size: 15px; }
+.greet span { font-size: 11.5px; }
+.stats { gap: 6px; margin-bottom: 8px; }
+.stat { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 4px; border-radius: 12px; }
+.stat b { display: inline; font-size: 15px; }
+.stat small { font-size: 10.5px; }
+
+/* favourites list */
+.team-row { gap: 8px; padding: 6px 8px; border-radius: 12px; margin-bottom: 6px; }
+.team-row .logo, .team-row img { width: 30px !important; height: 30px !important; }
+.team-row .tn b { font-size: 13.5px; }
+.team-row .tn small { font-size: 11px; }
+.team-row .small { padding: 4px 7px; font-size: 12px; border-radius: 8px; }
+.star { font-size: 21px; }
+/* favourites strip on the home page */
+.fav-grid { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.fav-card { padding: 7px 4px; border-radius: 12px; gap: 1px; }
+.fav-card .fav-logo { width: 30px; height: 30px; margin-bottom: 2px; }
+.fav-card b { font-size: 12px; }
+.fav-card small { font-size: 10px; line-height: 1.4; }
+.fav-card .tag { font-size: 9.5px; padding: 2px 6px; margin-top: 2px; }
+.view-title { font-size: 17px; margin: 2px 0 4px; }
+.chip { padding: 5px 10px; font-size: 12px; }
+.seg { padding: 3px; margin: 6px 0; border-radius: 12px; } .seg button { padding: 6px; font-size: 13px; }
+.search input { padding: 9px 12px; font-size: 13.5px; border-radius: 12px; }
+.hint { font-size: 12px; margin: 2px 0 6px; }
+.day-h { margin: 10px 2px 6px; font-size: 12px; }
