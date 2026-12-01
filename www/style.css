@@ -331,3 +331,44 @@ body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .brand-ball { width: 38px; animation: ring 4s ease-in-out infinite; transform-origin: 50% 20%; }
 .sp-logo { width: 110px; animation: ring 1.6s ease-in-out infinite; transform-origin: 50% 20%; filter: drop-shadow(0 0 22px #facc1588); }
 @keyframes ring { 0%, 70%, 100% { transform: rotate(0); } 74% { transform: rotate(-12deg); } 78% { transform: rotate(12deg); } 82% { transform: rotate(-9deg); } 86% { transform: rotate(9deg); } 90% { transform: rotate(-4deg); } 94% { transform: rotate(4deg); } }
+
+/* ================= v1.3 — card sizes, when-line, backup ================= */
+.size-bar { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px; font-size: 12px; color: var(--muted); overflow-x: auto; scrollbar-width: none; }
+.size-bar span { flex: none; margin-inline-end: 2px; }
+.size-bar button { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 999px; padding: 5px 11px; font-size: 12px; transition: .2s; }
+.size-bar button.on { background: var(--accent2); color: #1a1300; border-color: var(--accent2); font-weight: 800; transform: scale(1.05); }
+.m-when { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; margin-top: 8px; font-size: 12.5px; color: var(--txt); }
+.m-when .left { color: var(--accent); font-weight: 800; }
+.clock div { min-width: 70px; }
+#matchList .mcard { transition: padding .25s, transform .15s; }
+#matchList .logo { transition: width .25s, height .25s; }
+
+/* very small: one compact line per match */
+.size-xs .mcard { padding: 8px 10px; border-radius: 14px; margin-bottom: 6px; }
+.size-xs .m-league, .size-xs .prog, .size-xs .m-foot { display: none; }
+.size-xs .m-row { grid-template-columns: 1fr 64px 1fr; }
+.size-xs .m-team { display: flex; align-items: center; gap: 6px; justify-content: center; }
+.size-xs .m-team:last-child { flex-direction: row-reverse; }
+.size-xs .m-team .logo { width: 22px; height: 22px; }
+.size-xs .m-team div { font-size: 12px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.size-xs .m-mid b { font-size: 14px; } .size-xs .m-mid span { display: none; }
+.size-xs .m-when { margin-top: 4px; font-size: 11px; gap: 2px 8px; }
+.size-xs .bell { top: 4px; font-size: 13px; }
+/* small */
+.size-s .mcard { padding: 9px 11px; }
+.size-s .m-team .logo { width: 30px; height: 30px; }
+.size-s .m-team div { font-size: 12.5px; }
+.size-s .m-mid b { font-size: 16px; }
+.size-s .m-foot { margin-top: 6px; font-size: 11px; } .size-s .m-foot .tag { padding: 3px 7px; }
+.size-s .prog { display: none; }
+/* large */
+.size-l .mcard { padding: 16px; border-radius: 22px; }
+.size-l .m-team .logo { width: 64px; height: 64px; }
+.size-l .m-team div { font-size: 16px; }
+.size-l .m-mid b { font-size: 26px; }
+.size-l .m-when { font-size: 14px; }
+.size-l .m-row { grid-template-columns: 1fr 110px 1fr; }
+
+.backup-grid { display: grid; gap: 8px; }
+.backup-grid .btn { width: 100%; }
+.file-btn { display: block; text-align: center; margin: 8px 0; }

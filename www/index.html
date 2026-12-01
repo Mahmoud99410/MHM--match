@@ -59,6 +59,7 @@
       <div id="stats"></div>
       <div id="hero"></div>
       <div class="chips" id="leagueChips"></div>
+      <div class="size-bar" id="sizeBar"></div>
       <div id="matchList"></div>
       <div id="favStrip"></div>
     </section>
@@ -160,17 +161,19 @@
       </div>
 
       <div class="card">
-        <h3>💾 نسخة احتياطية</h3>
-        <div class="row gap">
-          <button class="small" id="btnExport">مشاركة المفضلة والإعدادات</button>
-          <button class="small" id="btnImport">استيراد</button>
+        <h3>💾 نسخة احتياطية للفرق المفضلة</h3>
+        <p class="hint">احفظ فرقك المفضلة وإعداداتك في ملف، لتستعيدها إذا غيّرت الهاتف أو أعدت تثبيت التطبيق.</p>
+        <div class="backup-grid">
+          <button class="btn" id="btnSavePhone">📱 حفظ في الهاتف</button>
+          <button class="btn ghost" id="btnExport">☁️ مشاركة (Google Drive…)</button>
+          <button class="btn ghost" id="btnImport">📥 استعادة نسخة</button>
         </div>
       </div>
 
       <div class="card about">
         <h3>ℹ️ مصادر البيانات</h3>
         <p class="hint">المواعيد والنتائج: ESPN. القناة الناقلة والمعلق: في الجول (FilGoal) ويلاكورة، وتظهر عادة قبل المباراة بيوم أو يومين. يتم التحديث تلقائياً عند فتح التطبيق.</p>
-        <p class="hint" id="appVersion">MHM Match v1.2</p>
+        <p class="hint" id="appVersion">MHM Match v1.3</p>
       </div>
     </section>
   </main>

@@ -351,6 +351,7 @@
     const shown = ms.filter(m => S.leagueFilter === 'all' || m.league.slug === S.leagueFilter);
     renderStats();
     renderFavStrip();
+    renderSizeBar();
     if (!S.favs.length || S.favs.length < 2 && S.settings.mode === 'both') {
       $('#hero').innerHTML = '';
       $('#matchList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>${S.favs.length ? 'أضف فريقاً آخر على الأقل' : 'ابدأ بإضافة فرقك المفضلة'}</h3>
@@ -376,6 +377,12 @@
       $('#matchList').innerHTML = html;
     }
     startClock(next);
+  }
+  const SIZES = [['xs', 'صغيرة جداً'], ['s', 'صغيرة'], ['m', 'متوسطة'], ['l', 'كبيرة']];
+  function renderSizeBar() {
+    const cur = S.settings.cardSize || 'm';
+    $('#sizeBar').innerHTML = S.matches.length ? `<span>🔎 حجم البطاقات</span>` + SIZES.map(([k, t]) => `<button class="${k === cur ? 'on' : ''}" data-size="${k}">${t}</button>`).join('') : '';
+    $('#matchList').className = 'size-' + cur;
   }
   function greeting() {
     const h = +new Date().toLocaleString('en-GB', { hour: 'numeric', hour12: false, timeZone: TZ });
@@ -434,7 +441,7 @@
         <div class="vs ${live ? 'score' : ''}">${live ? scoreTxt(m) : 'VS'}</div>
         <div class="hero-team">${logoImg(m.away)}<div>${esc(teamAr(m.away))}</div></div>
       </div>
-      ${live ? '' : `<div class="clock" id="clock"><div><b id="cd-d">0</b><small>يوم</small></div><div><b id="cd-h">0</b><small>ساعة</small></div><div><b id="cd-m">0</b><small>دقيقة</small></div><div><b id="cd-s">0</b><small>ثانية</small></div></div>`}
+      ${live ? '' : `<div class="clock" id="clock"><div><b id="cd-d">0</b><small>يوم</small></div><div><b id="cd-h">0</b><small>ساعة</small></div><div><b id="cd-m">0</b><small>دقيقة</small></div></div>`}
       <div class="hero-meta"><span class="pill">🗓️ ${esc(fmtDate(m.date))}</span><span class="pill">🕒 ${esc(fmtTime(m.date))} بتوقيت الأردن</span>${chanTags(m, 'pill')}</div>
     </div>`;
   }
@@ -451,9 +458,10 @@
         <div class="m-mid">${mid}</div>
         <div class="m-team">${logoImg(m.away)}<div>${esc(teamAr(m.away))}</div></div>
       </div>
+      ${!post ? `<div class="m-when"><span>🗓️ ${esc(fmtDay(m.date))}</span><span>🕒 ${esc(fmtTime(m.date))}</span>${live ? '' : `<span class="left">⏳ ${esc(C.countdownAr(new Date(m.date) - Date.now()))}</span>`}</div>` : ''}
       ${!live && !post ? `<div class="prog"><i style="width:${Math.max(4, Math.min(100, 100 - (new Date(m.date) - Date.now()) / (7 * 864000)))}%"></i></div>` : ''}
       <div class="m-foot">
-        ${live ? '<span class="tag live">● مباشر</span>' : post ? '<span class="tag">🏁 النتيجة النهائية — سيُحذف قريباً</span>' : `<span class="tag days">⏳ ${esc(daysTag(m.date))}</span><span class="tag">🗓️ ${esc(fmtDay(m.date))}</span>`}
+        ${live ? '<span class="tag live">● مباشر</span>' : post ? '<span class="tag">🏁 النتيجة النهائية — سيُحذف قريباً</span>' : ''}
         ${post ? '' : chanTags(m)}
         ${!c.ar && !c.amos && !post ? '<span class="tag">📺 القناة تُعلن قبل المباراة</span>' : ''}
       </div>
@@ -470,7 +478,6 @@
       setDigit('#cd-d', Math.floor(s / 86400));
       setDigit('#cd-h', String(Math.floor(s % 86400 / 3600)).padStart(2, '0'));
       setDigit('#cd-m', String(Math.floor(s % 3600 / 60)).padStart(2, '0'));
-      setDigit('#cd-s', String(s % 60).padStart(2, '0'));
     };
     tick(); clockTimer = setInterval(tick, 1000);
   }
@@ -765,6 +772,7 @@
     if (d.go) { closeSheet(); return go(d.go); }
     if (d.bell) { e.stopPropagation(); return toggleMute(d.bell); }
     if (d.l) { S.leagueFilter = d.l; return renderHome(); }
+    if (d.size) { S.settings.cardSize = d.size; save(); haptic(); return renderHome(); }
     if (d.quick) { closeSheet(); return openQuickSearch(); }
     if (d.pop) { $('#q').value = d.pop; return doSearch(); }
     if (d.fav) { const t = JSON.parse(d.fav); return addFav(t, el); }
@@ -865,20 +873,56 @@
     await LN.schedule({ notifications: [{ id: 999001, channelId: 'matches', smallIcon: 'ic_stat_notify', title: '⏰ تجربة تذكير — MHM Match', body: 'هكذا سيصلك تنبيه المباراة ⚽\n📺 القناة  •  🎙️ المعلق', schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true } }] });
     toast('سيصلك تنبيه تجريبي بعد 5 ثوانٍ');
   };
-  $('#btnExport').onclick = async () => {
-    const data = JSON.stringify({ app: 'mhm-match', v: 1, favs: S.favs, settings: S.settings });
-    try { if (Share) await Share.share({ title: 'MHM Match backup', text: data }); else { await navigator.clipboard.writeText(data); toast('تم النسخ'); } } catch (e) { }
-  };
+  // ---- backup: favourites (+ settings) as a .json file — save to phone, or share to Google Drive / WhatsApp…
+  const FS = plugin('Filesystem');
+  function backupData() { return JSON.stringify({ app: 'mhm-match', v: 2, date: new Date().toISOString(), favs: S.favs, settings: S.settings }, null, 1); }
+  const backupName = () => `MHM-Match-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  async function saveBackupToPhone() {
+    if (!S.favs.length) return toast('لا توجد فرق مفضلة لحفظها');
+    if (!isNative || !FS) { downloadBackup(); return; }
+    try {
+      try { await FS.requestPermissions(); } catch (e) { }
+      await FS.writeFile({ path: 'MHM-Match/' + backupName(), data: backupData(), directory: 'DOCUMENTS', encoding: 'utf8', recursive: true });
+      toast('✅ تم الحفظ في: Documents/MHM-Match');
+    } catch (e) { console.warn(e); toast('تعذر الحفظ المباشر — اختر مكان الحفظ من المشاركة'); shareBackup(); }
+  }
+  async function shareBackup() {
+    if (!S.favs.length) return toast('لا توجد فرق مفضلة لحفظها');
+    if (!isNative || !FS || !Share) { downloadBackup(); return; }
+    try {
+      const r = await FS.writeFile({ path: backupName(), data: backupData(), directory: 'CACHE', encoding: 'utf8' });
+      await Share.share({ title: 'نسخة احتياطية — MHM Match', text: `فرقي المفضلة (${S.favs.length})`, files: [r.uri], dialogTitle: 'احفظ النسخة في Google Drive أو أي مكان' });
+    } catch (e) { if (!/cancel/i.test(String(e && e.message))) toast('تعذرت المشاركة'); }
+  }
+  function downloadBackup() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([backupData()], { type: 'application/json' })); a.download = backupName(); a.click();
+  }
+  function applyBackup(text) {
+    const d = JSON.parse(text);
+    if (!d || !Array.isArray(d.favs)) throw new Error('bad');
+    const before = S.favs.length;
+    for (const f of d.favs) if (f && f.id && !favById(String(f.id))) S.favs.push(f);
+    if (d.settings) S.settings = Object.assign({}, DEFAULTS, d.settings, { quiet: Object.assign({}, DEFAULTS.quiet, d.settings.quiet || {}) });
+    save(); closeSheet(); applyTheme(); renderSettings(); render(); refresh(true);
+    toast(`✅ تمت الاستعادة — أضيف ${S.favs.length - before} فريق`);
+  }
+  $('#btnSavePhone').onclick = saveBackupToPhone;
+  $('#btnExport').onclick = shareBackup;
   $('#btnImport').onclick = () => {
-    openSheet(`<h3>استيراد نسخة احتياطية</h3><p class="hint">الصق النص الذي شاركته سابقاً:</p><textarea id="impTxt" style="width:100%;height:140px;border-radius:12px;background:var(--card);color:var(--txt);border:1px solid var(--line)"></textarea><button class="btn" id="impGo">استيراد</button>`);
-    $('#impGo').onclick = () => {
-      try {
-        const d = JSON.parse($('#impTxt').value);
-        if (!Array.isArray(d.favs)) throw 0;
-        S.favs = d.favs; S.settings = Object.assign({}, DEFAULTS, d.settings || {}); save();
-        closeSheet(); applyTheme(); renderSettings(); render(); refresh(true);
-      } catch (e) { toast('النص غير صالح'); }
+    openSheet(`<h3>📥 استعادة نسخة احتياطية</h3>
+      <p class="hint">اختر ملف النسخة (.json) من الهاتف أو من Google Drive. الفرق الموجودة لن تُحذف، فقط تُضاف الناقصة.</p>
+      <label class="btn file-btn">📂 اختيار ملف النسخة<input type="file" id="impFile" accept=".json,application/json,text/plain" hidden></label>
+      <p class="hint">أو الصق نص النسخة هنا:</p>
+      <textarea id="impTxt" style="width:100%;height:110px;border-radius:12px;background:var(--card);color:var(--txt);border:1px solid var(--line)"></textarea>
+      <button class="btn ghost" id="impGo">استعادة من النص</button>`);
+    $('#impFile').onchange = e => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => { try { applyBackup(rd.result); } catch (er) { toast('الملف غير صالح'); } };
+      rd.readAsText(f);
     };
+    $('#impGo').onclick = () => { try { applyBackup($('#impTxt').value); } catch (e) { toast('النص غير صالح'); } };
   };
 
   // ------------------------------------------------------------------ boot

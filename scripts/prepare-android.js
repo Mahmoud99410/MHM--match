@@ -27,6 +27,9 @@ for (const p of perms) {
     manifest = manifest.replace('</manifest>', `    <uses-permission android:name="${p}" />\n</manifest>`);
   }
 }
+if (!manifest.includes('WRITE_EXTERNAL_STORAGE')) {
+  manifest = manifest.replace('</manifest>', '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n</manifest>');
+}
 fs.writeFileSync(manifestPath, manifest);
 
 // ---- gradle: signing + version
