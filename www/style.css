@@ -326,3 +326,8 @@ details summary { cursor: pointer; color: var(--accent); margin: 6px 0; font-siz
 @keyframes pill { from { transform: scale(.6); opacity: 0; } }
 body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .toast { bottom: calc(100px + env(safe-area-inset-bottom)); }
+
+/* new app icon (football alarm clock) — ring animation instead of spin */
+.brand-ball { width: 38px; animation: ring 4s ease-in-out infinite; transform-origin: 50% 20%; }
+.sp-logo { width: 110px; animation: ring 1.6s ease-in-out infinite; transform-origin: 50% 20%; filter: drop-shadow(0 0 22px #facc1588); }
+@keyframes ring { 0%, 70%, 100% { transform: rotate(0); } 74% { transform: rotate(-12deg); } 78% { transform: rotate(12deg); } 82% { transform: rotate(-9deg); } 86% { transform: rotate(9deg); } 90% { transform: rotate(-4deg); } 94% { transform: rotate(4deg); } }
