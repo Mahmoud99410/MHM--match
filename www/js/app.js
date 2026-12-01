@@ -31,6 +31,7 @@
     leagueFilter: 'all',
     favSeg: 'club', addSeg: 'club',
     refreshing: false,
+    sizeOpen: true,
   };
   const save = () => { store.set('favs', S.favs); store.set('settings', S.settings); store.set('matches', S.matches); store.set('tv', S.tv); store.set('muted', S.muted); store.set('lastRefresh', S.lastRefresh); store.set('teamNext', S.teamNext); };
   const favIds = () => new Set(S.favs.map(f => f.id));
@@ -379,10 +380,15 @@
     startClock(next);
   }
   const SIZES = [['xs', 'صغيرة جداً'], ['s', 'صغيرة'], ['m', 'متوسطة'], ['l', 'كبيرة']];
+  function sizeRows() {
+    const row = (label, attr, cur) => `<div class="size-row"><span>${label}</span>` + SIZES.map(([k, t]) => `<button class="${k === cur ? 'on' : ''}" ${attr}="${k}">${t}</button>`).join('') + `</div>`;
+    return row('⭐ المباراة القادمة', 'data-hsize', S.settings.heroSize || 's') + row('📋 بقية المباريات', 'data-size', S.settings.cardSize || 'm');
+  }
   function renderSizeBar() {
-    const cur = S.settings.cardSize || 'm';
-    $('#sizeBar').innerHTML = S.matches.length ? `<span>🔎 حجم البطاقات</span>` + SIZES.map(([k, t]) => `<button class="${k === cur ? 'on' : ''}" data-size="${k}">${t}</button>`).join('') : '';
-    $('#matchList').className = 'size-' + cur;
+    const show = S.matches.length > 0;
+    $('#sizeBar').innerHTML = show ? `<button class="size-toggle" data-sizetoggle="1">🔎 حجم العرض ${S.sizeOpen ? '▲' : '▼'}</button>` + (S.sizeOpen ? sizeRows() : '') : '';
+    $('#matchList').className = 'size-' + (S.settings.cardSize || 'm');
+    const ss = $('#sizeSettings'); if (ss) ss.innerHTML = sizeRows();
   }
   function greeting() {
     const h = +new Date().toLocaleString('en-GB', { hour: 'numeric', hour12: false, timeZone: TZ });
@@ -434,7 +440,13 @@
   }
   function heroHtml(m) {
     const live = m.status.state === 'in';
-    return `<div class="hero ${live ? 'is-live' : ''}" data-m="${esc(m.id)}">
+    const hs = S.settings.heroSize || 's';
+    if (hs === 'xs') return `<div class="hero hero-xs ${live ? 'is-live' : ''}" data-m="${esc(m.id)}">
+      <div class="hx-row"><span class="hx-label">${live ? '● ' + esc(liveLine(m)) : '⭐ القادمة'}</span>
+        <span class="hx-team">${logoImg(m.home)}${esc(teamAr(m.home))}</span><b class="hx-mid">${live ? scoreTxt(m) : esc(fmtTime(m.date))}</b><span class="hx-team">${esc(teamAr(m.away))}${logoImg(m.away)}</span></div>
+      <div class="hx-when">🗓️ ${esc(fmtDay(m.date))}${live ? '' : ` • ⏳ <span id="cd-txt">${esc(C.countdownAr(new Date(m.date) - Date.now()))}</span>`}${chan(m).ar ? ' • 📺 ' + esc(chan(m).ar) : ''}</div>
+    </div>`;
+    return `<div class="hero hero-${hs} ${live ? 'is-live' : ''}" data-m="${esc(m.id)}">
       <div class="hero-top"><span>🏆 ${esc(leagueName(m))}</span><span>${live ? '<span class="pill live">● ' + esc(liveLine(m)) + '</span>' : 'المباراة القادمة'}</span></div>
       <div class="hero-teams">
         <div class="hero-team">${logoImg(m.home)}<div>${esc(teamAr(m.home))}</div></div>
@@ -472,6 +484,7 @@
     if (!m || m.status.state !== 'pre') return;
     const tick = () => {
       const ms = new Date(m.date).getTime() - Date.now();
+      if ($('#cd-txt')) { $('#cd-txt').textContent = C.countdownAr(ms); if (ms <= 0) { clearInterval(clockTimer); liveTick(true); } return; }
       if (!$('#cd-d')) return clearInterval(clockTimer);
       if (ms <= 0) { clearInterval(clockTimer); liveTick(true); return; }
       const s = Math.floor(ms / 1000);
@@ -757,7 +770,7 @@
   function go(v) {
     document.querySelectorAll('.view').forEach(x => x.classList.toggle('active', x.id === 'view-' + v));
     document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-    if (v === 'settings') { renderSettings(); checkPerms(); }
+    if (v === 'settings') { renderSettings(); renderSizeBar(); checkPerms(); }
     if (v === 'add') renderLeagueGrid();
     if (v === 'favs') renderFavs();
     window.scrollTo(0, 0);
@@ -773,6 +786,8 @@
     if (d.bell) { e.stopPropagation(); return toggleMute(d.bell); }
     if (d.l) { S.leagueFilter = d.l; return renderHome(); }
     if (d.size) { S.settings.cardSize = d.size; save(); haptic(); return renderHome(); }
+    if (d.hsize) { S.settings.heroSize = d.hsize; save(); haptic(); return renderHome(); }
+    if (d.sizetoggle) { S.sizeOpen = !S.sizeOpen; return renderSizeBar(); }
     if (d.quick) { closeSheet(); return openQuickSearch(); }
     if (d.pop) { $('#q').value = d.pop; return doSearch(); }
     if (d.fav) { const t = JSON.parse(d.fav); return addFav(t, el); }
