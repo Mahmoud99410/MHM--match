@@ -61,6 +61,7 @@
       <div id="hero"></div>
       <div class="chips" id="leagueChips"></div>
       <div id="matchList"></div>
+      <div id="results"></div>
       <div id="favStrip"></div>
     </section>
 
@@ -120,6 +121,9 @@
         <h3>🎯 أي المباريات؟</h3>
         <label class="radio"><input type="radio" name="mode" value="both"> فقط عندما يلعب فريقان من المفضلة ضد بعضهما</label>
         <label class="radio"><input type="radio" name="mode" value="any"> كل مباريات أي فريق من المفضلة</label>
+        <label class="row">الاحتفاظ بنتائج المباريات المنتهية
+          <select id="resultDays"><option value="1">يوم واحد</option><option value="2">يومين</option><option value="3">3 أيام</option><option value="5">5 أيام</option><option value="7">أسبوع</option><option value="14">أسبوعين</option></select>
+        </label>
         <label class="row">جلب المباريات للأيام القادمة
           <select id="horizon"><option value="14">14 يوم</option><option value="30">30 يوم</option><option value="60">60 يوم</option><option value="90">90 يوم</option></select>
         </label>
@@ -178,7 +182,7 @@
       <div class="card about">
         <h3>ℹ️ مصادر البيانات</h3>
         <p class="hint">المواعيد والنتائج: ESPN. القناة الناقلة والمعلق: في الجول (FilGoal) ويلاكورة، وتظهر عادة قبل المباراة بيوم أو يومين. يتم التحديث تلقائياً عند فتح التطبيق.</p>
-        <p class="hint" id="appVersion">MHM Match v1.4.2</p>
+        <p class="hint" id="appVersion">MHM Match v1.5</p>
       </div>
     </section>
   </main>

@@ -19,7 +19,7 @@
     get(k, d) { try { const v = localStorage.getItem('mhm.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('mhm.' + k, JSON.stringify(v)); } catch (e) { } },
   };
-  const DEFAULTS = { offsets: [1440, 60, 0], repeatCount: 3, repeatEvery: 5, mode: 'both', horizon: 60, theme: 'dark', leagueChannels: {}, quiet: { on: false, from: '01:00', to: '07:00' } };
+  const DEFAULTS = { resultDays: 3, offsets: [1440, 60, 0], repeatCount: 3, repeatEvery: 5, mode: 'both', horizon: 60, theme: 'dark', leagueChannels: {}, quiet: { on: false, from: '01:00', to: '07:00' } };
   const S = {
     favs: store.get('favs', []),
     settings: Object.assign({}, DEFAULTS, store.get('settings', {})),
@@ -28,12 +28,13 @@
     muted: store.get('muted', {}),
     lastRefresh: store.get('lastRefresh', 0),
     teamNext: store.get('teamNext', {}),
+    results: store.get('results', []),
     leagueFilter: 'all',
     favSeg: 'club', addSeg: 'club',
     refreshing: false,
     sizeOpen: true,
   };
-  const save = () => { store.set('favs', S.favs); store.set('settings', S.settings); store.set('matches', S.matches); store.set('tv', S.tv); store.set('muted', S.muted); store.set('lastRefresh', S.lastRefresh); store.set('teamNext', S.teamNext); };
+  const save = () => { store.set('favs', S.favs); store.set('settings', S.settings); store.set('matches', S.matches); store.set('tv', S.tv); store.set('muted', S.muted); store.set('lastRefresh', S.lastRefresh); store.set('teamNext', S.teamNext); store.set('results', S.results); };
   const favIds = () => new Set(S.favs.map(f => f.id));
   const favById = id => S.favs.find(f => f.id === id);
 
@@ -95,8 +96,10 @@
   const ymd = d => d.getUTCFullYear() + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0');
   async function teamSchedule(team) {
     const slugs = ['all'].concat((team.leagues || []).filter(Boolean));
-    const lists = await pool(Array.from(new Set(slugs)), 3, async slug => {
-      const d = await http(`${ESPN}/${slug}/teams/${team.id}/schedule?fixture=true`);
+    const urls = Array.from(new Set(slugs)).map(slug => `${ESPN}/${slug}/teams/${team.id}/schedule?fixture=true`);
+    urls.push(`${ESPN}/all/teams/${team.id}/schedule`);   // played matches (for the results section)
+    const lists = await pool(urls, 3, async url => {
+      const d = await http(url);
       return (d.events || []).map(e => C.parseEspnEvent(e)).filter(Boolean);
     });
     return lists.filter(Boolean).flat();
@@ -105,7 +108,7 @@
     const kinds = new Set(S.favs.map(f => f.kind));
     const slugs = new Set(L.LEAGUES.filter(l => l.scan && kinds.has(l.type)).map(l => l.slug));
     for (const f of S.favs) for (const s of (f.leagues || [])) if (s) slugs.add(s);
-    const from = new Date(Date.now() - 86400000), to = new Date(Date.now() + S.settings.horizon * 86400000);
+    const from = new Date(Date.now() - Math.max(1, Math.min(14, S.settings.resultDays || 3)) * 86400000), to = new Date(Date.now() + S.settings.horizon * 86400000);
     const lists = await pool(Array.from(slugs), 6, async slug => {
       const d = await http(`${ESPN}/${slug}/scoreboard?dates=${ymd(from)}-${ymd(to)}&limit=500`);
       const lg = (d.leagues && d.leagues[0]) || { slug };
@@ -124,8 +127,9 @@
       const scan = (S.settings.mode === 'both' || S.favs.length > 1) ? await scanTournaments() : [];
       const all = C.mergeMatches(per.filter(Boolean).concat([scan]));
       const now = Date.now(), until = now + S.settings.horizon * 86400000;
-      const wanted = all.filter(m => C.isWanted(m, ids, S.settings.mode))
-        .filter(m => { const t = new Date(m.date).getTime(); return t < until && (!C.isFinished(m, now) || (m.status.state === 'post' && t > now - KEEP_RESULT_MS)); });
+      const mine = all.filter(m => C.isWanted(m, ids, S.settings.mode));
+      addResults(mine.filter(m => m.status.state === 'post'));
+      const wanted = mine.filter(m => new Date(m.date).getTime() < until && !C.isFinished(m, now));
       const gone = S.matches.filter(o => !wanted.some(w => w.id === o.id));
       S.matches = wanted;
       await clearReminders(gone.concat(wanted.filter(m => C.isFinished(m, now))));
@@ -137,6 +141,7 @@
       });
       S.lastRefresh = Date.now();
       save(); render();
+      loadGoals();
       await enrichTv(wanted);
       render();
       await scheduleAll();
@@ -264,10 +269,35 @@
     const done = S.matches.filter(m => C.isFinished(m, now));
     const fresh = done.filter(m => !cleared.has(m.id));
     if (fresh.length) { fresh.forEach(m => cleared.add(m.id)); await clearReminders(fresh); }
-    const remove = done.filter(m => new Date(m.date).getTime() + KEEP_RESULT_MS < now || m.status.state !== 'post');
-    if (!remove.length) return;
-    S.matches = S.matches.filter(m => !remove.includes(m));
+    const pruned = pruneResults();
+    if (!done.length && !pruned) return;
+    addResults(done.filter(m => m.status.state === 'post'));
+    S.matches = S.matches.filter(m => !done.includes(m));
     save(); renderHome();
+  }
+  // ---- results of favourites (kept for the number of days chosen in Settings)
+  function pruneResults() {
+    const keep = Date.now() - (S.settings.resultDays || 3) * 86400000;
+    const n = S.results.length;
+    S.results = S.results.filter(r => new Date(r.date).getTime() > keep);
+    return n !== S.results.length;
+  }
+  function addResults(list) {
+    for (const m of list) {
+      if (m.home.score == null || m.home.score === '' || m.away.score == null) continue;
+      const i = S.results.findIndex(r => r.id === m.id);
+      if (i >= 0) S.results[i] = Object.assign({}, S.results[i], m, { goals: m.goals || S.results[i].goals });
+      else S.results.push(m);
+    }
+    pruneResults();
+    S.results.sort((a, b) => new Date(b.date) - new Date(a.date));
+  }
+  // goal scorers for results that don't have them yet (a few per app-open, no repeated polling)
+  async function loadGoals() {
+    const need = S.results.filter(r => !r.goals).slice(0, 6);
+    if (!need.length) return;
+    await pool(need, 3, async r => { try { await fetchSummary(r); } catch (e) { r.goals = r.goals || []; } });
+    save(); renderResults();
   }
   function activeReminderCount() {
     let n = 0;
@@ -353,6 +383,7 @@
     renderStats();
     renderFavStrip();
     renderSizeBar();
+    renderResults();
     if (!S.favs.length || S.favs.length < 2 && S.settings.mode === 'both') {
       $('#hero').innerHTML = '';
       $('#matchList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>${S.favs.length ? 'أضف فريقاً آخر على الأقل' : 'ابدأ بإضافة فرقك المفضلة'}</h3>
@@ -438,6 +469,32 @@
     const clock = /استراحة/.test(st) ? '' : (m.status.clock || '');
     return st + (clock && m.status.state === 'in' ? ` • ${clock}` : '');
   }
+  function goalsHtml(m) {
+    const g = m.goals || []; if (!g.length) return '';
+    const side = id => g.filter(x => x.teamId === id).map(x => `<span>⚽ ${esc(x.who)} ${esc(x.clock)}${x.pen ? ' (ج)' : ''}${x.own ? ' (ع)' : ''}</span>`).join('');
+    return `<div class="goals"><div>${side(m.home.id)}</div><div>${side(m.away.id)}</div></div>`;
+  }
+  function resultCardHtml(m, i) {
+    const h = +m.home.score, a = +m.away.score;
+    const res = h === a ? '🤝 تعادل' : `🏆 فاز ${esc(teamAr(h > a ? m.home : m.away))}`;
+    return `<div class="mcard is-post rcard" data-m="${esc(m.id)}" style="animation-delay:${Math.min(i, 10) * 50}ms">
+      <div class="m-league"><span>🏆 ${esc(leagueName(m))}</span><span>${esc(fmtDay(m.date))}</span></div>
+      <div class="m-row">
+        <div class="m-team ${h > a ? 'win' : h < a ? 'lose' : ''}">${logoImg(m.home)}<div>${esc(teamAr(m.home))}</div></div>
+        <div class="m-mid"><b class="score">${scoreTxt(m)}</b><span>انتهت</span></div>
+        <div class="m-team ${a > h ? 'win' : a < h ? 'lose' : ''}">${logoImg(m.away)}<div>${esc(teamAr(m.away))}</div></div>
+      </div>
+      ${goalsHtml(m)}
+      <div class="m-foot"><span class="tag result ${h === a ? 'draw' : ''}">${res}</span><span class="tag">⚽ ${h + a === 0 ? 'بدون أهداف' : h + a === 1 ? 'هدف واحد' : h + a === 2 ? 'هدفان' : (h + a) + (h + a <= 10 ? ' أهداف' : ' هدفاً')}</span></div>
+    </div>`;
+  }
+  function renderResults() {
+    const el = $('#results'); if (!el) return;
+    pruneResults();
+    const list = S.results;
+    el.className = 'size-' + (S.settings.cardSize || 'm');
+    el.innerHTML = list.length ? `<div class="day-h">🏁 نتائج مباريات المفضلة (آخر ${S.settings.resultDays} ${S.settings.resultDays <= 2 ? 'يوم' : 'أيام'})</div>` + list.map(resultCardHtml).join('') : '';
+  }
   function heroHtml(m) {
     const live = m.status.state === 'in';
     const hs = S.settings.heroSize || 's';
@@ -470,6 +527,7 @@
         <div class="m-mid">${mid}</div>
         <div class="m-team">${logoImg(m.away)}<div>${esc(teamAr(m.away))}</div></div>
       </div>
+      ${live ? goalsHtml(m) : ''}
       ${!post ? `<div class="m-when"><span>🗓️ ${esc(fmtDay(m.date))}</span><span>🕒 ${esc(fmtTime(m.date))}</span>${live ? '' : `<span class="left">⏳ ${esc(C.countdownAr(new Date(m.date) - Date.now()))}</span>`}</div>` : ''}
       ${!live && !post ? `<div class="prog"><i style="width:${Math.max(4, Math.min(100, 100 - (new Date(m.date) - Date.now()) / (7 * 864000)))}%"></i></div>` : ''}
       <div class="m-foot">
@@ -492,7 +550,7 @@
       setDigit('#cd-h', String(Math.floor(s % 86400 / 3600)).padStart(2, '0'));
       setDigit('#cd-m', String(Math.floor(s % 3600 / 60)).padStart(2, '0'));
     };
-    tick(); clockTimer = setInterval(tick, 1000);
+    tick(); clockTimer = setInterval(tick, 15000);
   }
   function setDigit(sel, v) { const el = $(sel); if (!el) return; v = String(v); if (el.textContent !== v) { el.textContent = v; el.classList.remove('flip'); void el.offsetWidth; el.classList.add('flip'); } }
 
@@ -505,6 +563,11 @@
     if (s.status) m.status = Object.assign({}, m.status, s.status);
     if (s.home && s.home.id === m.home.id) m.home.score = s.home.score;
     if (s.away && s.away.id === m.away.id) m.away.score = s.away.score;
+    m.goals = s.events.filter(e => e.kind === 'goal').map(e => ({ clock: e.clock, who: e.who, teamId: e.teamId, own: e.own, pen: e.pen }));
+    if (m.status.state === 'post') {
+      const h = +m.home.score, a = +m.away.score;
+      m.home.winner = h > a; m.away.winner = a > h;
+    }
     return s;
   }
   let liveBusy = false;
@@ -517,7 +580,7 @@
       const before = due.map(m => m.status.state);
       await pool(due, 3, fetchSummary);
       const ended = due.filter((m, k) => m.status.state === 'post' && before[k] !== 'post');
-      if (ended.length) await clearReminders(ended);
+      if (ended.length) { await clearReminders(ended); addResults(ended); S.matches = S.matches.filter(m => !ended.includes(m)); }
       save(); renderHome();
       const open = $('#sheet').dataset.match; if (open && due.some(m => m.id === open)) showMatch(open, true);
     } catch (e) { } finally { liveBusy = false; }
@@ -564,7 +627,7 @@
       </div>`;
   }
   function showMatch(id, keepScroll) {
-    const m = S.matches.find(x => x.id === id); if (!m) return;
+    const m = S.matches.find(x => x.id === id) || S.results.find(x => x.id === id); if (!m) return;
     const top = $('#sheet').scrollTop;
     openSheet(detailHtml(m));
     $('#sheet').dataset.match = id;
@@ -735,6 +798,7 @@
     $('#repeatCount').value = String(st.repeatCount);
     $('#repeatEvery').value = String(st.repeatEvery);
     $('#horizon').value = String(st.horizon);
+    $('#resultDays').value = String(st.resultDays || 3);
     $('#quietOn').checked = !!st.quiet.on; $('#quietFrom').value = st.quiet.from; $('#quietTo').value = st.quiet.to;
     document.querySelectorAll('input[name=mode]').forEach(r => { r.checked = r.value === st.mode; });
     document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === st.theme));
@@ -812,6 +876,7 @@
   $('#btnSearch').onclick = doSearch;
   $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
   let qT = null; $('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(doSearch, 600); });
+  $('#resultDays').onchange = e => { S.settings.resultDays = +e.target.value; settingsChanged(false); pruneResults(); save(); renderHome(); refresh(); };
   $('#repeatCount').onchange = e => { S.settings.repeatCount = +e.target.value; settingsChanged(true); };
   $('#repeatEvery').onchange = e => { S.settings.repeatEvery = +e.target.value; settingsChanged(true); };
   $('#horizon').onchange = e => { S.settings.horizon = +e.target.value; settingsChanged(false); refresh(); };
@@ -843,7 +908,7 @@
       ptr.firstElementChild.style.transform = `rotate(${dy * 2}deg)`;
     }, { passive: true });
     window.addEventListener('touchend', () => {
-      if (y0 != null && dy > 130) refresh(true);
+      if (y0 != null && dy > 130) { liveTick(true); refresh(true); }
       y0 = null; ptr.style.height = '0'; ptr.style.opacity = 0;
     });
   })();
@@ -954,7 +1019,7 @@
       checkPerms();
     }
     if (AppP) {
-      AppP.addListener('appStateChange', s => { if (s.isActive) purgeFinished(); if (s.isActive && Date.now() - S.lastRefresh > 30 * 60000) refresh(); });
+      AppP.addListener('appStateChange', s => { if (s.isActive) { purgeFinished(); liveTick(); loadGoals(); } if (s.isActive && Date.now() - S.lastRefresh > 30 * 60000) refresh(); });
       AppP.addListener('backButton', () => {
         if (!$('#sheet').classList.contains('hidden')) closeSheet();
         else if (!$('#view-home').classList.contains('active')) go('home');
@@ -963,9 +1028,8 @@
     }
     if (Date.now() - S.lastRefresh > 20 * 60000 || !S.matches.length) refresh(); else scheduleAll();
     setInterval(() => { purgeFinished(); renderStats(); }, 60000);
-    setInterval(() => liveTick(), 40000); liveTick();
+    liveTick();   // live scores are fetched when the app is opened / resumed (and by pull-to-refresh) — no background polling
     // keep live scores fresh while the app is open
-    setInterval(() => { if (S.matches.some(m => Math.abs(new Date(m.date) - Date.now()) < 3 * 3600000)) refresh(); }, 15 * 60000);
   }
   if (window.matchMedia) window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applyTheme);
   boot();
