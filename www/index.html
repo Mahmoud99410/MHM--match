@@ -57,12 +57,15 @@
     <!-- HOME -->
     <section class="view active" id="view-home">
       <div id="ptr" class="ptr"><img src="img/ball.svg" alt=""></div>
-      <div id="stats"></div>
-      <div class="size-bar" id="sizeBar"></div>
-      <div id="hero"></div>
-      <div class="chips" id="leagueChips"></div>
-      <div id="matchList"></div>
-      <div id="favStrip"></div>
+      <div id="editBar" class="edit-bar hidden"><span>✋ اسحب الأقسام من المقبض ⠿ لترتيبها، واضغط 👁️ لإخفاء أي قسم</span><button class="btn" id="editDone">✅ تم</button></div>
+      <div id="homeBlocks">
+        <div class="hblock" data-block="stats"><div id="stats"></div></div>
+        <div class="hblock" data-block="hero"><div id="hero"></div></div>
+        <div class="hblock" data-block="chips"><div class="chips" id="leagueChips"></div></div>
+        <div class="hblock" data-block="list"><div id="matchList"></div></div>
+        <div class="hblock" data-block="favs"><div id="favStrip"></div></div>
+      </div>
+      <div class="size-bar hidden" id="sizeBar"></div>
     </section>
 
     <!-- RESULTS -->
@@ -170,6 +173,12 @@
       </div>
 
       <div class="card">
+        <h3>✋ ترتيب الشاشة الرئيسية</h3>
+        <p class="hint">رتّب أقسام الصفحة الرئيسية بالسحب، أو أخفِ ما لا تحتاجه. يمكنك أيضاً الضغط المطوّل على أي قسم في الصفحة الرئيسية. وفي صفحة المفضلة اسحب أي فريق من المقبض ⠿ لتغيير ترتيبه.</p>
+        <div class="row gap"><button class="small" id="btnArrange">✋ ترتيب الأقسام الآن</button><button class="small" id="btnResetLayout">↺ الترتيب الافتراضي</button></div>
+      </div>
+
+      <div class="card">
         <h3>🎨 المظهر</h3>
         <div class="seg" id="themeSeg">
           <button data-k="dark">داكن</button><button data-k="light">فاتح</button><button data-k="system">حسب الجهاز</button>
@@ -189,7 +198,7 @@
       <div class="card about">
         <h3>ℹ️ مصادر البيانات</h3>
         <p class="hint">المواعيد والنتائج: ESPN. القناة الناقلة والمعلق: في الجول (FilGoal) ويلاكورة، وتظهر عادة قبل المباراة بيوم أو يومين. يتم التحديث تلقائياً عند فتح التطبيق.</p>
-        <p class="hint" id="appVersion">MHM Match v1.6</p>
+        <p class="hint" id="appVersion">MHM Match v1.7</p>
       </div>
     </section>
   </main>

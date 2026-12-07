@@ -417,7 +417,7 @@
   }
   function renderSizeBar() {
     const show = S.matches.length > 0;
-    $('#sizeBar').innerHTML = show ? `<button class="size-toggle" data-sizetoggle="1">🔎 حجم العرض ${S.sizeOpen ? '▲' : '▼'}</button>` + (S.sizeOpen ? sizeRows() : '') : '';
+    $('#sizeBar').innerHTML = '';   // size controls live in Settings only
     $('#matchList').className = 'size-' + (S.settings.cardSize || 'm');
     const ss = $('#sizeSettings'); if (ss) ss.innerHTML = sizeRows();
   }
@@ -731,7 +731,8 @@
       $('#favList').innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>لا يوجد ${S.favSeg === 'club' ? 'أندية' : 'منتخبات'} في المفضلة</h3><button class="btn" data-go="add">➕ إضافة</button></div>`;
       return;
     }
-    $('#favList').innerHTML = list.map((f, i) => `<div class="team-row" style="animation-delay:${i * 40}ms">
+    $('#favList').innerHTML = list.map((f, i) => `<div class="team-row" data-fid="${esc(f.id)}" style="animation-delay:${i * 40}ms">
+      <span class="handle" title="اسحب للترتيب">⠿</span>
       ${logoImg(f)}
       <div class="tn"><b>${esc(f.ar || f.name)}</b><small>${esc(f.name)}${f.leagues && f.leagues[0] ? ' • ' + esc(L.leagueAr(f.leagues[0])) : ''}</small></div>
       <button class="small" data-edit="${esc(f.id)}" title="الاسم العربي">✏️</button>
@@ -856,6 +857,12 @@
     if (d.go) { closeSheet(); return go(d.go); }
     if (d.bell) { e.stopPropagation(); return toggleMute(d.bell); }
     if (d.l) { S.leagueFilter = d.l; return renderHome(); }
+    if (d.hide) {
+      const h = S.settings.hiddenBlocks = S.settings.hiddenBlocks || [];
+      const i = h.indexOf(d.hide); if (i >= 0) h.splice(i, 1); else h.push(d.hide);
+      save(); return applyLayout();
+    }
+    if (document.body.classList.contains('editing') && el.closest('#homeBlocks')) return;
     if (d.size) { S.settings.cardSize = d.size; save(); haptic(); return renderHome(); }
     if (d.hsize) { S.settings.heroSize = d.hsize; save(); haptic(); return renderHome(); }
     if (d.sizetoggle) { S.sizeOpen = !S.sizeOpen; return renderSizeBar(); }
@@ -940,6 +947,92 @@
   $('#btnSearchTop').onclick = openQuickSearch;
   let fqT = null;
   $('#favQ').addEventListener('input', e => { clearTimeout(fqT); fqT = setTimeout(() => runSearch(e.target.value, '#favQRes'), 450); });
+
+  // ------------------------------------------------------------------ drag & drop ordering
+  // generic touch/mouse sorter: drag an item by its .handle; onDone(newOrderOfKeys)
+  function makeSortable(container, itemSel, keyAttr, onDone) {
+    let drag = null;
+    container.addEventListener('pointerdown', e => {
+      const h = e.target.closest('.handle'); if (!h || !container.contains(h)) return;
+      const item = h.closest(itemSel); if (!item) return;
+      e.preventDefault();
+      const r = item.getBoundingClientRect();
+      const ph = document.createElement('div'); ph.className = 'drag-ph'; ph.style.height = r.height + 'px';
+      item.after(ph);
+      item.classList.add('dragging');
+      Object.assign(item.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', zIndex: 80 });
+      drag = { item, ph, dy: e.clientY - r.top, id: e.pointerId };
+      try { h.setPointerCapture(e.pointerId); } catch (er) { }
+      haptic();
+    });
+    container.addEventListener('pointermove', e => {
+      if (!drag) return;
+      e.preventDefault();
+      drag.item.style.top = (e.clientY - drag.dy) + 'px';
+      const others = Array.from(container.querySelectorAll(itemSel)).filter(x => x !== drag.item && x.offsetParent !== null);
+      let placed = false;
+      for (const o of others) {
+        const r = o.getBoundingClientRect();
+        if (e.clientY < r.top + r.height / 2) { o.before(drag.ph); placed = true; break; }
+      }
+      if (!placed && others.length) others[others.length - 1].after(drag.ph);
+      if (e.clientY < 70) window.scrollBy(0, -12); else if (e.clientY > innerHeight - 120) window.scrollBy(0, 12);
+    });
+    const end = () => {
+      if (!drag) return;
+      const { item, ph } = drag; drag = null;
+      ph.replaceWith(item);
+      item.classList.remove('dragging'); item.removeAttribute('style');
+      item.classList.add('dropped'); setTimeout(() => item.classList.remove('dropped'), 400);
+      onDone(Array.from(container.querySelectorAll(itemSel)).map(x => x.getAttribute(keyAttr)));
+    };
+    container.addEventListener('pointerup', end);
+    container.addEventListener('pointercancel', end);
+  }
+
+  // home sections: order + visibility
+  const BLOCK_NAMES = { stats: '👋 الترحيب والإحصائيات', hero: '⭐ المباراة القادمة', chips: '🏷️ فلتر البطولات', list: '📋 قائمة المباريات', favs: '🛡️ فرقي المفضلة ومبارياتها' };
+  const DEFAULT_LAYOUT = ['stats', 'hero', 'chips', 'list', 'favs'];
+  function applyLayout() {
+    const order = (S.settings.layout || DEFAULT_LAYOUT).filter(k => BLOCK_NAMES[k]);
+    for (const k of DEFAULT_LAYOUT) if (!order.includes(k)) order.push(k);
+    const box = $('#homeBlocks'), hidden = S.settings.hiddenBlocks || [];
+    for (const k of order) {
+      const b = box.querySelector(`[data-block="${k}"]`); if (!b) continue;
+      box.appendChild(b);
+      b.classList.toggle('is-hidden', hidden.includes(k));
+      if (!b.querySelector('.block-tools')) b.insertAdjacentHTML('afterbegin', `<div class="block-tools"><span class="handle">⠿</span><b>${BLOCK_NAMES[k]}</b><button class="small" data-hide="${k}">👁️</button></div>`);
+      b.querySelector('[data-hide]').textContent = hidden.includes(k) ? '🙈' : '👁️';
+    }
+  }
+  function setEditMode(on) {
+    if (on) go('home');
+    document.body.classList.toggle('editing', on);
+    $('#editBar').classList.toggle('hidden', !on);
+    if (on) { window.scrollTo(0, 0); haptic(); toast('✋ اسحب الأقسام لترتيبها'); }
+  }
+  applyLayout();
+  makeSortable($('#homeBlocks'), '.hblock', 'data-block', order => { S.settings.layout = order; save(); });
+  makeSortable($('#favList'), '.team-row', 'data-fid', ids => {
+    const pos = new Map(ids.map((id, i) => [id, i]));
+    const seg = S.favs.filter(f => pos.has(f.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id));
+    let k = 0; S.favs = S.favs.map(f => pos.has(f.id) ? seg[k++] : f);
+    save(); renderFavStrip();
+  });
+  $('#editDone').onclick = () => setEditMode(false);
+  $('#btnArrange').onclick = () => setEditMode(true);
+  $('#btnResetLayout').onclick = () => { S.settings.layout = DEFAULT_LAYOUT.slice(); S.settings.hiddenBlocks = []; save(); applyLayout(); toast('↺ تمت إعادة الترتيب الافتراضي'); };
+  // long-press on a home section enters arrange mode
+  (() => {
+    let t = null, sx = 0, sy = 0;
+    $('#homeBlocks').addEventListener('pointerdown', e => {
+      if (document.body.classList.contains('editing') || e.target.closest('button, .handle')) return;
+      sx = e.clientX; sy = e.clientY;
+      t = setTimeout(() => { t = null; setEditMode(true); }, 650);
+    });
+    const cancel = e => { if (t && (!e || e.type !== 'pointermove' || Math.hypot(e.clientX - sx, e.clientY - sy) > 10)) { clearTimeout(t); t = null; } };
+    ['pointerup', 'pointercancel', 'pointerleave', 'pointermove'].forEach(ev => $('#homeBlocks').addEventListener(ev, cancel));
+  })();
 
   // onboarding (first launch only)
   function onboarding() {
@@ -1028,7 +1121,8 @@
     if (AppP) {
       AppP.addListener('appStateChange', s => { if (s.isActive) { purgeFinished(); liveTick(); loadGoals(); } if (s.isActive && Date.now() - S.lastRefresh > 30 * 60000) refresh(); });
       AppP.addListener('backButton', () => {
-        if (!$('#sheet').classList.contains('hidden')) closeSheet();
+        if (document.body.classList.contains('editing')) setEditMode(false);
+        else if (!$('#sheet').classList.contains('hidden')) closeSheet();
         else if (!$('#view-home').classList.contains('active')) go('home');
         else AppP.exitApp();
       });

@@ -478,3 +478,26 @@ main { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
 .res-btn { position: relative; }
 .badge { position: absolute; top: -5px; left: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--accent2); color: #1a1300; font-size: 10px; font-weight: 900; font-style: normal; display: grid; place-items: center; animation: pop .5s; }
 .view-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* v1.7 — arrange by drag & drop */
+.block-tools { display: none; align-items: center; gap: 8px; padding: 6px 8px; margin-bottom: 6px; border-radius: 12px; background: var(--card2); border: 1px dashed var(--accent); font-size: 13px; }
+.block-tools b { flex: 1; }
+.handle { cursor: grab; touch-action: none; user-select: none; font-size: 20px; line-height: 1; color: var(--muted); padding: 4px 6px; border-radius: 8px; }
+.handle:active { cursor: grabbing; color: var(--accent); background: #22c55e22; }
+body.editing .block-tools { display: flex; animation: fadeUp .25s; }
+body.editing .hblock { border-radius: 16px; padding: 6px; margin-bottom: 10px; outline: 2px dashed #22c55e55; animation: wiggle .5s ease-in-out infinite alternate; }
+body.editing .hblock:nth-child(even) { animation-delay: .25s; }
+@keyframes wiggle { from { transform: rotate(-.4deg); } to { transform: rotate(.4deg); } }
+body.editing .hblock > div:not(.block-tools) { pointer-events: none; max-height: 56px; overflow: hidden; opacity: .6; -webkit-mask-image: linear-gradient(#000 40%, transparent); mask-image: linear-gradient(#000 40%, transparent); }
+.hblock.is-hidden { display: none; }
+body.editing .hblock.is-hidden { display: block; opacity: .45; }
+.hblock.dragging { box-shadow: 0 20px 40px rgba(0,0,0,.5); transform: scale(1.03); background: var(--bg2); animation: none !important; opacity: .95; }
+.team-row.dragging { box-shadow: 0 16px 34px rgba(0,0,0,.5); transform: scale(1.03); }
+.drag-ph { border: 2px dashed var(--accent); border-radius: 14px; margin-bottom: 8px; background: #22c55e11; }
+.dropped { animation: pop .4s; }
+.edit-bar { position: sticky; top: 52px; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 8px; border-radius: 14px; background: #0b2a1d; border: 1px solid var(--accent); font-size: 12px; color: #d1fae5; box-shadow: var(--shadow); }
+.edit-bar .btn { padding: 7px 12px; font-size: 13px; flex: none; }
+.team-row .handle { margin-inline-end: -4px; }
+body.editing .hblock > div:not(.block-tools) { display: none; }
+body.editing .hblock { padding: 4px; margin-bottom: 8px; }
+body.editing .block-tools { margin-bottom: 0; padding: 10px 8px; }
