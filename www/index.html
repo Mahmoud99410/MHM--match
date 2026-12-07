@@ -45,6 +45,7 @@
       </div>
     </div>
     <div class="top-actions">
+      <button class="icon-btn res-btn" data-v="results" title="نتائج المباريات">🏁<i id="resBadge" class="badge hidden"></i></button>
       <button class="icon-btn" id="btnSearchTop" title="بحث">🔍</button>
       <button class="icon-btn" id="btnRefresh" title="تحديث"><img src="img/ball.svg" alt=""></button>
     </div>
@@ -61,8 +62,14 @@
       <div id="hero"></div>
       <div class="chips" id="leagueChips"></div>
       <div id="matchList"></div>
-      <div id="results"></div>
       <div id="favStrip"></div>
+    </section>
+
+    <!-- RESULTS -->
+    <section class="view" id="view-results">
+      <div class="view-head"><h2 class="view-title">🏁 نتائج المباريات السابقة</h2><button class="small" data-v="home">↩ رجوع</button></div>
+      <p class="hint" id="resHint"></p>
+      <div id="results"></div>
     </section>
 
     <!-- FAVOURITES -->
@@ -182,7 +189,7 @@
       <div class="card about">
         <h3>ℹ️ مصادر البيانات</h3>
         <p class="hint">المواعيد والنتائج: ESPN. القناة الناقلة والمعلق: في الجول (FilGoal) ويلاكورة، وتظهر عادة قبل المباراة بيوم أو يومين. يتم التحديث تلقائياً عند فتح التطبيق.</p>
-        <p class="hint" id="appVersion">MHM Match v1.5</p>
+        <p class="hint" id="appVersion">MHM Match v1.6</p>
       </div>
     </section>
   </main>

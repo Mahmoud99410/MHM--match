@@ -493,7 +493,13 @@
     pruneResults();
     const list = S.results;
     el.className = 'size-' + (S.settings.cardSize || 'm');
-    el.innerHTML = list.length ? `<div class="day-h">🏁 نتائج مباريات المفضلة (آخر ${S.settings.resultDays} ${S.settings.resultDays <= 2 ? 'يوم' : 'أيام'})</div>` + list.map(resultCardHtml).join('') : '';
+    const d = S.settings.resultDays;
+    $('#resHint').textContent = `مباريات فرقك المفضلة التي انتهت خلال آخر ${d === 1 ? 'يوم' : d === 2 ? 'يومين' : d + ' أيام'} — يمكنك تغيير المدة من الإعدادات.`;
+    const b = $('#resBadge'); b.textContent = list.length; b.classList.toggle('hidden', !list.length);
+    if (!list.length) { el.innerHTML = `<div class="empty"><img src="img/ball.svg" alt=""><h3>لا توجد نتائج حالياً</h3><p>عندما تنتهي مباراة بين فرقك المفضلة تظهر نتيجتها هنا.</p></div>`; return; }
+    let html = '', last = '';
+    list.forEach((m, i) => { const day = fmtDay(m.date); if (day !== last) { html += `<div class="day-h">${esc(day)}</div>`; last = day; } html += resultCardHtml(m, i); });
+    el.innerHTML = html;
   }
   function heroHtml(m) {
     const live = m.status.state === 'in';
@@ -837,6 +843,7 @@
     if (v === 'settings') { renderSettings(); renderSizeBar(); checkPerms(); }
     if (v === 'add') renderLeagueGrid();
     if (v === 'favs') renderFavs();
+    if (v === 'results') { renderResults(); loadGoals(); }
     window.scrollTo(0, 0);
   }
 
